@@ -94,6 +94,12 @@ function ScanSummary({ run }: { run: ScanRun }) {
       {s.duplicates ?? 0} כבר קיימות, {s.filtered ?? 0} סוננו
       {s.low_score !== undefined && <>, {s.low_score} עם ציון נמוך, {s.visible ?? 0} מוצגות</>}
       {s.discovery && <DiscoveryLine d={s.discovery} />}
+      {s.auto_apply && (
+        <div className="text-xs text-slate-500">
+          הגשה אוטומטית: {s.auto_apply.approved} אושרו להגשה, {s.auto_apply.remaining} ממתינות לימים הבאים ·{" "}
+          <Link className="text-blue-700 underline" href="/applications">להגשות</Link>
+        </div>
+      )}
       {(s.per_source?.length ?? 0) > 0 && (
         <button className="ms-2 text-blue-700 underline" onClick={() => setOpen(!open)}>{open ? "הסתרת פירוט" : "פירוט לפי מקור"}</button>
       )}

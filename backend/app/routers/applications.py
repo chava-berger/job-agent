@@ -45,7 +45,8 @@ def _process_in_background() -> None:
 def summary(db: Session = Depends(get_db)):
     prefs = load_preferences(db)
     return QueueSummary(paused=prefs.applications_paused, daily_limit=prefs.daily_application_limit,
-                        sent_today=svc.sent_today(db), mode=get_settings().submit_mode)
+                        sent_today=svc.sent_today(db), mode=get_settings().submit_mode,
+                        auto_apply=prefs.auto_apply)
 
 
 @router.get("/applications", response_model=list[ApplicationOut])

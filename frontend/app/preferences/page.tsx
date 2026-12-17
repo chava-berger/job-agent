@@ -128,6 +128,24 @@ export default function PreferencesPage() {
           <input type="checkbox" checked={prefs.applications_paused} onChange={(e) => set("applications_paused", e.target.checked)} />
           השהיית כל ההגשות
         </label>
+        <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 md:col-span-3">
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" checked={prefs.auto_apply} onChange={(e) => set("auto_apply", e.target.checked)} />
+            הגשה אוטומטית לכל המשרות שנמצאו, בלי אישור לכל בקשה
+          </label>
+          <p className="text-xs text-slate-600">
+            אחרי כל סריקה המערכת מכינה קו"ח ומכתב ומגישה למשרות שעברו את הסינון, מהציון הגבוה לנמוך, עד מגבלת ההגשות
+            היומית. משרות שנשארו יוגשו בימים הבאים. טופס עם שאלת חובה שאין לה תשובה, או עם CAPTCHA, נעצר ומחכה לך
+            בתור האישור. "השהיית כל ההגשות" עוצרת גם את זה. הגשה אמיתית קורית רק כש-SUBMIT_MODE=live בקובץ ‎.env.
+          </p>
+          {prefs.auto_apply && (
+            <div className="max-w-xs">
+              <label className="label">רק ממשרות עם ציון (ריק = כל המשרות)</label>
+              <input className="input" type="number" min={0} max={100} step={1} value={prefs.auto_apply_min_score ?? ""}
+                     onChange={(e) => { const v = toInt(e.target.value); set("auto_apply_min_score", v === null ? null : clamp(v, 0, 100)); }} />
+            </div>
+          )}
+        </div>
         <label className="flex items-center gap-2 text-sm md:col-span-3">
           <input type="checkbox" checked={prefs.digest_enabled} onChange={(e) => set("digest_enabled", e.target.checked)} />
           לשלוח סיכום יומי של משרות חדשות (מייל או טלגרם מוגדרים בקובץ ‎.env)

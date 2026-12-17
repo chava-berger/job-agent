@@ -10,6 +10,7 @@ from app.models import Document, Job, JobSource, Notification, Preferences, Scan
 from app.schemas import BoardJob, NotificationOut, ScanRunOut, SearchPreferences, SourceIn, SourceOut
 from app.services import connectors
 from app.services.connectors import CONNECTORS, ConnectorError, normalize_identifier
+from app.services.applications import after_scan
 from app.services.discovery import mark_removed
 from app.services.notify import send_daily_digest
 from app.services.scan import ScanInProgress, _scan_lock, load_preferences, run_scan
@@ -104,7 +105,9 @@ def _run_out(r: ScanRun) -> ScanRunOut:
 def _background_scan(discover_now: bool = False) -> None:
     with SessionLocal() as db:
         try:
-            run_scan(db, build_llm(db), trigger="manual", force_web_discovery=discover_now)
+            llm = build_llm(db)
+            run = run_scan(db, llm, trigger="manual", force_web_discovery=discover_now)
+            after_scan(db, run, llm)
         except ScanInProgress:
             pass
 

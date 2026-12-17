@@ -22,6 +22,7 @@ export default function QueueBanner({ refreshKey }: { refreshKey?: number }) {
       <span className={`chip ${s.mode === "live" ? "bg-green-100 text-green-800" : "bg-slate-100 text-slate-700"}`}>
         {s.mode === "live" ? "מצב הגשה אמיתי" : "מצב בדיקה: הטופס ממולא ולא נשלח (SUBMIT_MODE=dry_run)"}
       </span>
+      {s.auto_apply && <span className="chip bg-amber-100 text-amber-800">הגשה אוטומטית פעילה (בלי אישור לכל בקשה)</span>}
       <button className={`${s.paused ? "btn-primary" : "btn-ghost"} ms-auto`} onClick={togglePause}>
         {s.paused ? "חידוש הגשות" : "השהיית כל ההגשות"}
       </button>

@@ -85,7 +85,7 @@ export interface SearchPreferences {
   exclude_keywords: string[]; min_score: number; daily_application_limit: number; applications_paused: boolean;
   auto_documents_min_score: number | null;
   auto_documents_tone: Tone; digest_enabled: boolean;
-  discover_catalog: boolean; discover_web: boolean;
+  discover_catalog: boolean; discover_web: boolean; auto_apply: boolean; auto_apply_min_score: number | null;
 }
 export interface SourceIn { kind: SourceKind; name: string; identifier: string; token: string; enabled: boolean }
 export type SourceOrigin = "manual" | "catalog" | "web";
@@ -104,6 +104,7 @@ export interface ScanStats {
     web?: { ran: boolean; urls: number; found: number; error: string; skipped?: string };
     error?: string;
   };
+  auto_apply?: { approved: number; remaining: number; error: string };
 }
 export interface ScanRun { id: number; trigger: string; started_at: string; finished_at: string | null; stats: ScanStats; errors: string[] }
 export interface NotificationOut { id: number; kind: string; title: string; body: string; channels: string[]; errors: string[]; created_at: string }
@@ -155,7 +156,7 @@ export interface Application {
   filled: { label: string; value: string; source: string }[]; screenshots: string[]; mode: string; error: string;
   history: { at: string; status: string; note: string }[]; approved_at: string | null; submitted_at: string | null; created_at: string;
 }
-export interface QueueSummary { paused: boolean; daily_limit: number; sent_today: number; mode: string }
+export interface QueueSummary { paused: boolean; daily_limit: number; sent_today: number; mode: string; auto_apply: boolean }
 export interface Answer { id: number; question: string; answer: string }
 
 export const appsApi = {
