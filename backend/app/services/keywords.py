@@ -80,7 +80,7 @@ def extract_keywords_heuristic(description: str, extra_vocab: list[str]) -> list
             continue
         importance = "preferred" if PREFERRED_MARKERS.search(line) else "required"
         candidates = [v for v in vocab if v and term_in_text(v, line_norm)]
-        candidates += [t for t in TECHY_TOKEN.findall(line) if t.lower() not in STOP and len(t) > 1]
+        candidates += [m.group(0) for m in TECHY_TOKEN.finditer(line) if _is_term(m, line)]
         for term in candidates:
             term = _original_case(term, line)
             key = normalize(term)
@@ -94,6 +94,18 @@ def extract_keywords_heuristic(description: str, extra_vocab: list[str]) -> list
         if any(k != other and f" {k} " in f" {other} " for other in keys):
             found.pop(k, None)
     return list(found.values())[:30]
+
+
+SENTENCE_START = re.compile(r"(?:^|[.!?:;]\s+|^\s*[-•*]\s*)$")
+
+
+def _is_term(m: re.Match, line: str) -> bool:
+    """A capitalized word is a likely skill/tool, unless it is just the first word of a sentence."""
+    t = m.group(0)
+    if len(t) < 2 or t.lower() in STOP:
+        return False
+    plain_titlecase = re.fullmatch(r"[A-Z][a-z]+", t) is not None
+    return not (plain_titlecase and SENTENCE_START.search(line[: m.start()]))
 
 
 def _original_case(term: str, line: str) -> str:

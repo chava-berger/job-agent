@@ -34,6 +34,25 @@ class Settings(BaseSettings):
             return "gemini"
         return None
 
+    # Scheduled scans (phase 2). Times are local to `timezone`.
+    scheduler_enabled: bool = True
+    scan_times: str = "07:00,16:00"
+    digest_time: str = "07:30"
+    timezone: str = "Asia/Jerusalem"
+    max_ai_scores_per_scan: int = 40  # cost cap: only the best heuristic matches get an AI score
+    max_auto_documents_per_scan: int = 5
+
+    # Daily digest delivery (optional). Without these the digest is only shown in the app.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    digest_email_to: str = ""
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    app_url: str = "http://localhost:3000"
+
     cors_origins: str = "http://localhost:3000"
     max_upload_mb: int = 10
 

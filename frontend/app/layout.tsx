@@ -7,7 +7,9 @@ export const metadata: Metadata = { title: "סוכן חיפוש עבודה", des
 const NAV = [
   { href: "/", label: "ראשי" },
   { href: "/profile", label: "הפרופיל שלי" },
-  { href: "/tailor", label: "התאמה למשרה" },
+  { href: "/board", label: "לוח משרות" },
+  { href: "/preferences", label: "העדפות ומקורות" },
+  { href: "/tailor", label: "התאמה ידנית" },
   { href: "/documents", label: "מסמכים" },
 ];
 
