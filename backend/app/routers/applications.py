@@ -1,8 +1,9 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.background import spawn
 from app.config import get_settings
 from app.db import SessionLocal, get_db
 from app.deps import get_llm
@@ -77,13 +78,13 @@ def get_application(app_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/applications/{app_id}/approve", response_model=ApplicationOut)
-def approve(app_id: int, body: ApproveRequest, background: BackgroundTasks, db: Session = Depends(get_db)):
+def approve(app_id: int, body: ApproveRequest, db: Session = Depends(get_db)):
     a = _get(db, app_id)
     try:
         svc.approve(db, a, body.answers, body.remember)
     except svc.ApplicationError as e:
         raise HTTPException(409, str(e)) from e
-    background.add_task(_process_in_background)
+    spawn(_process_in_background, name="submissions")
     return _out(a)
 
 
@@ -104,8 +105,8 @@ def update_status(app_id: int, body: StatusUpdate, db: Session = Depends(get_db)
 
 
 @router.post("/applications/process", status_code=202)
-def process(background: BackgroundTasks):
-    background.add_task(_process_in_background)
+def process():
+    spawn(_process_in_background, name="submissions")
     return {"status": "started"}
 
 

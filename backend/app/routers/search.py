@@ -1,9 +1,10 @@
 import logging
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.background import spawn
 from app.db import SessionLocal, get_db
 from app.llm import build_llm
 from app.models import Application, Document, Job, JobSource, Notification, Preferences, ScanRun
@@ -113,11 +114,11 @@ def _background_scan(discover_now: bool = False) -> None:
 
 
 @router.post("/scan", status_code=202)
-def start_scan(background: BackgroundTasks, discover_now: bool = False):
+def start_scan(discover_now: bool = False):
     """discover_now: run the web search for new boards even if it ran in the last DISCOVERY_WEB_MIN_HOURS."""
     if _scan_lock.locked():
         raise HTTPException(409, "סריקה כבר רצה כרגע")
-    background.add_task(_background_scan, discover_now)
+    spawn(_background_scan, discover_now, name="scan")
     return {"status": "started"}
 
 
