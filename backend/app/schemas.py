@@ -219,6 +219,7 @@ class BoardJob(BaseModel):
     score_method: str
     filtered_out: str
     document_ids: list[int]
+    application_status: str = ""  # status of this job's application, if any
 
 
 class JobStatusUpdate(BaseModel):

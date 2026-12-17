@@ -94,6 +94,7 @@ export interface BoardJob {
   id: number; title: string; company: string; url: string; location: string; work_mode: string;
   employment_type: string; source: string; posted_at: string | null; created_at: string; status: JobStatus;
   score: number | null; pros: string[]; cons: string[]; score_method: string; filtered_out: string; document_ids: number[];
+  application_status: AppStatus | "";
 }
 export interface ScanSourceDetail { name: string; kind: string; fetched: number; new: number; duplicates: number; error: string }
 export interface ScanStats {
@@ -105,6 +106,7 @@ export interface ScanStats {
     error?: string;
   };
   auto_apply?: { approved: number; remaining: number; error: string };
+  phase?: "discover" | "fetch" | "score"; sources_total?: number;
 }
 export interface ScanRun { id: number; trigger: string; started_at: string; finished_at: string | null; stats: ScanStats; errors: string[] }
 export interface NotificationOut { id: number; kind: string; title: string; body: string; channels: string[]; errors: string[]; created_at: string }

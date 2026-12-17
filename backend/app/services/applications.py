@@ -56,7 +56,7 @@ def screenshots_dir() -> Path:
 
 # ------------------------------------------------------------------ queue
 
-def enqueue(db: Session, job: Job, llm: LLM | None) -> Application:
+def enqueue(db: Session, job: Job, llm: LLM | None, mark_interested: bool = True) -> Application:
     existing = db.scalars(select(Application).where(Application.job_id == job.id)).first()
     if existing is not None:
         return existing
@@ -72,17 +72,27 @@ def enqueue(db: Session, job: Job, llm: LLM | None) -> Application:
     app = Application(job_id=job.id, resume_doc_id=resume.id, letter_doc_id=letter.id, answers={}, missing=[],
                       filled=[], screenshots=[], history=[])
     log_event(app, "pending", "נוסף לתור האישור")
-    job.status = "interested"
+    if mark_interested:  # a manual "apply" moves the job to "interested"; auto-apply leaves the board as is
+        job.status = "interested"
     db.add(app)
     db.commit()
     return app
 
 
-def sent_today(db: Session) -> int:
+def _today_start() -> datetime:
     tz = ZoneInfo(get_settings().timezone)
-    start = datetime.combine(datetime.now(tz).date(), time.min, tzinfo=tz).astimezone(timezone.utc)
+    return datetime.combine(datetime.now(tz).date(), time.min, tzinfo=tz).astimezone(timezone.utc)
+
+
+def sent_today(db: Session) -> int:
     return db.scalar(select(func.count()).select_from(Application)
-                     .where(Application.submitted_at >= start, Application.mode == "live")) or 0
+                     .where(Application.submitted_at >= _today_start(), Application.mode == "live")) or 0
+
+
+def approved_today(db: Session) -> int:
+    """Applications approved today in any mode (dry_run included), whatever happened to them after."""
+    return db.scalar(select(func.count()).select_from(Application)
+                     .where(Application.approved_at >= _today_start())) or 0
 
 
 def remember_answers(db: Session, answers: dict[str, str]) -> None:
@@ -145,12 +155,16 @@ def auto_apply(db: Session, llm: LLM | None) -> dict:
     jobs = [j for j in db.scalars(q).all()
             if prefs.auto_apply_min_score is None or (j.score or 0) >= prefs.auto_apply_min_score]
     jobs.sort(key=lambda j: (-(j.score or 0), j.id))
-    waiting = db.scalar(select(func.count()).select_from(Application)
-                        .where(Application.status.in_(("approved", "submitting")))) or 0
-    capacity = max(0, prefs.daily_application_limit - sent_today(db) - waiting)
+    # Count today's approvals, not only live sends: in dry_run nothing is "sent", and without this the
+    # 15-minute job would keep preparing documents (LLM calls) for more and more jobs.
+    waiting_from_before = db.scalar(select(func.count()).select_from(Application)
+                                    .where(Application.status.in_(("approved", "submitting")),
+                                           Application.approved_at < _today_start())) or 0
+    used = max(sent_today(db), approved_today(db)) + waiting_from_before
+    capacity = max(0, prefs.daily_application_limit - used)
     for job in jobs[:capacity]:
         try:
-            app = enqueue(db, job, llm)
+            app = enqueue(db, job, llm, mark_interested=False)
         except Exception as e:  # noqa: BLE001 - LLM/profile problems: stop, retry on the next run
             log.warning("auto-apply: preparing %s failed: %s", job.id, e)
             stats["error"] = f"הכנת מסמכים ל-{job.title} נכשלה: {e}"

@@ -259,6 +259,8 @@ def test_auto_apply_submits_found_jobs_within_limit(profile_client, monkeypatch,
                  + c.get("/api/applications").json()}.values())
     assert len(apps) == 1 and len(calls) == 1 and apps[0]["status"] == "sent"
     assert apps[0]["history"][1]["note"].startswith("אושר אוטומטית")
+    board = {j["id"]: j for j in c.get("/api/board").json()}  # auto-applied jobs stay on the "new" tab
+    assert board[apps[0]["job_id"]]["application_status"] == "sent"
 
     with SessionLocal() as db:  # limit reached: nothing more today
         assert svc.auto_apply(db, None)["approved"] == 0
@@ -281,3 +283,20 @@ def test_auto_apply_min_score(profile_client, monkeypatch, tmp_path):
     res = profile_client.get("/api/scan/runs").json()[0]["stats"]["auto_apply"]
     board = profile_client.get("/api/board?status=all").json()
     assert res["approved"] == sum(1 for j in board if (j["score"] or 0) >= 100)
+
+
+def test_auto_apply_dry_run_respects_daily_limit(profile_client, monkeypatch, tmp_path):
+    """In dry_run nothing counts as "sent", but the daily limit must still cap how many jobs get prepared."""
+    from app.config import get_settings
+    from app.db import SessionLocal
+    from app.services import applications as svc
+    calls = []
+    _auto_setup(profile_client, monkeypatch, tmp_path, calls, auto_apply=True, daily_application_limit=1)
+    monkeypatch.setattr(get_settings(), "submit_mode", "dry_run")
+    profile_client.post("/api/scan")
+    for _ in range(3):  # the 15-minute job
+        with SessionLocal() as db:
+            svc.auto_apply(db, None)
+            svc.process_approved(db)
+    apps = {a["id"] for a in profile_client.get("/api/applications").json()}
+    assert len(apps) == 1 and len(calls) == 1

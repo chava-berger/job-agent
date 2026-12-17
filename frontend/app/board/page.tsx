@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { api, appsApi, searchApi, type BoardJob, type DocumentOut, type JobStatus, type ScanRun } from "@/lib/api";
+import { APP_STATUS_LABEL, api, appsApi, searchApi, type BoardJob, type DocumentOut, type JobStatus, type ScanRun } from "@/lib/api";
 import DocumentCard from "@/app/components/DocumentCard";
 
 const TABS: { value: JobStatus; label: string }[] = [
@@ -14,31 +14,49 @@ export default function BoardPage() {
   const [tab, setTab] = useState<JobStatus>("new");
   const [showHidden, setShowHidden] = useState(false);
   const [jobs, setJobs] = useState<BoardJob[] | null>(null);
-  const [run, setRun] = useState<ScanRun | null>(null);
+  const [run, setRun] = useState<ScanRun | null>(null);  // last finished scan
+  const [live, setLive] = useState<ScanRun | null>(null);  // scan running right now
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState("");
 
+  const loadRuns = useCallback(async () => {
+    const runs = await searchApi.scanRuns();
+    setRun(runs.find((r) => r.finished_at) ?? null);
+    const running = runs[0] && !runs[0].finished_at ? runs[0] : null;
+    setLive(running);
+    return running;
+  }, []);
+
   const load = useCallback(() => {
     searchApi.board(tab, showHidden).then(setJobs).catch((e) => setError(e.message));
-    searchApi.scanRuns().then((r) => setRun(r[0] ?? null)).catch(() => {});
-  }, [tab, showHidden]);
+    loadRuns().catch(() => {});
+  }, [tab, showHidden, loadRuns]);
   useEffect(load, [load]);
 
-  async function scan(discoverNow = false) {
-    setError(""); setScanning(true);
+  /** Follow a running scan (started here, by the scheduler, or before a page reload) until it finishes. */
+  const follow = useCallback(async () => {
+    setScanning(true);
     try {
-      const before = run?.id ?? 0;
-      await searchApi.startScan(discoverNow);
-      let done = false;
-      for (let i = 0; i < 120 && !done; i++) {  // poll up to ~4 minutes
+      for (let i = 0; i < 450; i++) {  // up to ~15 minutes; the first scan with discovery can be long
         await new Promise((r) => setTimeout(r, 2000));
-        const latest = (await searchApi.scanRuns())[0];
-        if (latest && latest.id > before && latest.finished_at) { setRun(latest); done = true; }
+        if (!(await loadRuns())) { load(); return; }
       }
-      if (!done) setError("הסריקה עדיין לא הסתיימה אחרי 4 דקות. בדקי את הלוג של ה-backend.");
-      load();
+      setError("הסריקה עדיין רצה אחרי 15 דקות. אפשר להמשיך לעבוד, הנתונים יתעדכנו כשתסתיים.");
+    } finally { setScanning(false); }
+  }, [loadRuns, load]);
+
+  useEffect(() => {
+    if (live && !scanning) follow();
+  }, [live, scanning, follow]);
+
+  async function scan(discoverNow = false) {
+    setError("");
+    try {
+      await searchApi.startScan(discoverNow);
+      await new Promise((r) => setTimeout(r, 500));
+      await loadRuns();
+      follow();
     } catch (e) { setError((e as Error).message); }
-    finally { setScanning(false); }
   }
 
   async function setStatus(job: BoardJob, status: JobStatus) {
@@ -56,6 +74,7 @@ export default function BoardPage() {
           <button className="btn-primary" disabled={scanning} onClick={() => scan()}>{scanning ? "סורק..." : "סריקה עכשיו"}</button>
         </div>
       </div>
+      {live && <LiveScan run={live} />}
       {run && <ScanSummary run={run} />}
       {error && <div className="card border-red-200 bg-red-50 text-sm text-red-700">{error}</div>}
 
@@ -89,8 +108,7 @@ function ScanSummary({ run }: { run: ScanRun }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="text-sm text-slate-600">
-      סריקה אחרונה: {new Date(run.started_at).toLocaleString("he-IL")}
-      {!run.finished_at && " (רצה כרגע)"} · {s.sources ?? 0} מקורות, {s.fetched ?? 0} משרות נמשכו: {s.new ?? 0} חדשות,{" "}
+      סריקה אחרונה: {new Date(run.started_at).toLocaleString("he-IL")} · {s.sources ?? 0} מקורות, {s.fetched ?? 0} משרות נמשכו: {s.new ?? 0} חדשות,{" "}
       {s.duplicates ?? 0} כבר קיימות, {s.filtered ?? 0} סוננו
       {s.low_score !== undefined && <>, {s.low_score} עם ציון נמוך, {s.visible ?? 0} מוצגות</>}
       {s.discovery && <DiscoveryLine d={s.discovery} />}
@@ -115,6 +133,15 @@ function ScanSummary({ run }: { run: ScanRun }) {
       {run.errors.length > 0 && <div className="mt-1 text-red-600">{run.errors.join(" · ")}</div>}
     </div>
   );
+}
+
+function LiveScan({ run }: { run: ScanRun }) {
+  const s = run.stats;
+  const text = s.phase === "discover" ? "מחפש מקורות חדשים..."
+    : s.phase === "score" ? `מסנן ומדרג ${s.new ?? 0} משרות חדשות...`
+    : s.phase === "fetch" ? `מושך משרות: ${s.per_source?.length ?? 0} מתוך ${s.sources_total ?? "?"} מקורות, ${s.fetched ?? 0} משרות עד עכשיו`
+    : "הסריקה התחילה...";
+  return <div className="card border-blue-200 bg-blue-50 text-sm text-blue-900">סריקה רצה עכשיו: {text}</div>;
 }
 
 function DiscoveryLine({ d }: { d: NonNullable<ScanRun["stats"]["discovery"]> }) {
@@ -173,6 +200,9 @@ function JobRow({ job, onStatus }: { job: BoardJob; onStatus: (s: JobStatus) => 
             <span className="text-slate-400"> · {job.source}</span>
           </div>
           {job.filtered_out && <div className="mt-1 text-xs text-red-600">סונן: {job.filtered_out}</div>}
+          {job.application_status && (
+            <span className="chip mt-1 bg-blue-50 text-blue-800">בקשה: {APP_STATUS_LABEL[job.application_status]}</span>
+          )}
           <div className="mt-2 grid gap-1 text-xs md:grid-cols-2">
             <ul className="space-y-0.5 text-green-800">{job.pros.map((p) => <li key={p}>+ {p}</li>)}</ul>
             <ul className="space-y-0.5 text-amber-800">{job.cons.map((c) => <li key={c}>− {c}</li>)}</ul>

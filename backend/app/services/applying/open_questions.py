@@ -24,8 +24,8 @@ OPEN_RX = P(
     r"\bwhy\b|motivat|interest(ed|s)? (you|in)|excite|attract|draws? you|passion|"
     r"(good|great|right|strong) (fit|match|candidate)|\bfit for\b|suit(ed|able) for|qualif(y|ies|ied) you|"
     r"tell us (about yourself|why|what)|about yourself|what (would|will|can) you (bring|contribute)|"
-    r"what makes you|describe (your|why)|למה|מדוע|מה מושך|מה מעניין|מה גורם|מה מביא|מתאים|מתאימה|התאמה|"
-    r"ספר(י)? (לנו )?על עצמך|ספר(י)? לנו|מה תתרום|מה תתרמי|מוטיבציה"
+    r"what makes you|describe (your|why)|למה|מדוע|מה מושך|מה מעניין|מה גורם|מה מביא|"
+    r"(במה|איך|כיצד) (אתה|את) מתאימ|מה הופך אות|ספר(י)? (לנו )?על עצמך|ספר(י)? לנו|מה תתרום|מה תתרמי|מוטיבציה"
 )
 # Anything that asks for a personal fact or a commitment stays with the user, even if phrased with "why".
 PERSONAL_RX = P(

@@ -68,12 +68,19 @@ def _run(db: Session, run: ScanRun, llm: LLM | None, get: Fetch, discovery_kw: d
     prefs = load_preferences(db)
     p = db.get(Profile, 1)
     profile = ProfileData.model_validate(p.data) if p else None
+    run.stats = {"phase": "discover"}
+    db.commit()
     try:
         discovery = run_discovery(db, prefs, profile.headline if profile else "", get, **discovery_kw)
     except Exception as e:  # noqa: BLE001 - discovery problems must not block scanning known sources
         log.exception("discovery failed")
         db.rollback()
         discovery = {"error": f"{e.__class__.__name__}: {e}"}
+
+    def progress(phase: str) -> None:  # live progress for the board while a long scan runs
+        run.stats = {**stats, "phase": phase, "per_source": list(stats["per_source"])}
+        db.commit()
+
     stats: dict = {"discovery": discovery, "sources": 0, "fetched": 0, "new": 0, "duplicates": 0, "filtered": 0, "scored": 0,
                    "ai_scored": 0, "documents": 0, "visible": 0, "low_score": 0, "per_source": []}
     errors: list[str] = []
@@ -90,6 +97,8 @@ def _run(db: Session, run: ScanRun, llm: LLM | None, get: Fetch, discovery_kw: d
     seen_keys: set[str] = set()
 
     sources = db.scalars(select(JobSource).where(JobSource.enabled.is_(True))).all()
+    stats["sources_total"] = len(sources)
+    progress("fetch")
     if not sources:
         errors.append("אין מקורות פעילים. הפעילו גילוי אוטומטי או הוסיפו מקור בעמוד 'העדפות ומקורות'.")
     for src in sources:
@@ -138,7 +147,9 @@ def _run(db: Session, run: ScanRun, llm: LLM | None, get: Fetch, discovery_kw: d
             new_jobs.append((job, raw))
             detail["new"] += 1
         db.commit()
+        progress("fetch")
     stats["new"] = len(new_jobs)
+    progress("score")
 
     passed: list[Job] = []
     for job, raw in new_jobs:

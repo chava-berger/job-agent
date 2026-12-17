@@ -27,6 +27,8 @@ from app.models import DiscoveryProbe, JobSource
 from app.schemas import SearchPreferences
 from app.services.company_catalog import CATALOG
 from app.services.connectors import CONNECTORS, BoardNotFound, Fetch, normalize_identifier
+from app.services.search import CITY_ALIASES
+from app.services.textutil import normalize
 
 log = logging.getLogger(__name__)
 
@@ -70,7 +72,8 @@ def _source_exists(db: Session, kind: str, identifier: str) -> bool:
     if (p := _probe(db, f"{kind}:{identifier.lower()}")) is not None and p.status == "removed":
         return True
     rows = db.scalars(select(JobSource).where(JobSource.kind == kind)).all()
-    return any(r.identifier.lower() == identifier.lower() for r in rows)
+    # sources saved before URL normalization may hold a full careers-page URL
+    return any(normalize_identifier(kind, r.identifier)[0].lower() == identifier.lower() for r in rows)
 
 
 def _add_source(db: Session, kind: str, identifier: str, name: str, origin: str, token: str = "") -> JobSource:
@@ -82,14 +85,31 @@ def _add_source(db: Session, kind: str, identifier: str, name: str, origin: str,
 
 # ------------------------------------------------------------------ catalog
 
+ISRAEL_TERMS = [a for group in CITY_ALIASES for a in group if len(a) > 2] + ["remote - israel"]
+
+
+def _in_israel(location: str) -> bool:
+    loc = normalize(location or "")
+    return any(normalize(t) in loc for t in ISRAEL_TERMS)
+
+
 def has_open_jobs(kind: str, slug: str, get: Fetch) -> bool:
-    """Cheap existence check: list endpoints without job bodies. Network/server errors propagate."""
+    """Does this board exist and have open jobs in Israel? List endpoints, no job bodies.
+
+    The location check keeps a slug that happens to belong to an unrelated company abroad (short names like
+    "via" or "port") from being added. Network/server errors propagate so they are not cached.
+    """
     try:
         if kind == "greenhouse":
             data = get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", {})
-            return isinstance(data, dict) and bool(data.get("jobs"))
-        data = get(f"https://api.lever.co/v0/postings/{slug}", {"mode": "json", "limit": "1"})
-        return isinstance(data, list) and bool(data)
+            jobs = data.get("jobs") if isinstance(data, dict) else None
+            locs = [((j.get("location") or {}).get("name", "") if isinstance(j.get("location"), dict) else "")
+                    for j in jobs or [] if isinstance(j, dict)]
+        else:
+            data = get(f"https://api.lever.co/v0/postings/{slug}", {"mode": "json"})
+            locs = [((j.get("categories") or {}).get("location", "") or "")
+                    for j in data if isinstance(j, dict)] if isinstance(data, list) else []
+        return any(_in_israel(x) for x in locs)
     except BoardNotFound:
         return False
 

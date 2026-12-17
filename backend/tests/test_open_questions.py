@@ -11,10 +11,10 @@ PROFILE = ProfileData(contact=ContactInfo(full_name="דנה כהן", email="d@ex
 def test_classification():
     yes = ["Why do you want to work at Acme?", "Why are you a good fit for this role?",
            "What excites you about this position?", "Tell us about yourself", "למה את חושבת שאת מתאימה לתפקיד?",
-           "מדוע את רוצה לעבוד אצלנו בחברה?", "What would you bring to the team?"]
+           "מדוע את רוצה לעבוד אצלנו בחברה?", "What would you bring to the team?", "במה את מתאימה לתפקיד?"]
     no = ["What are your salary expectations?", "Why are you leaving your current job?", "Notice period",
           "Are you authorized to work in Israel?", "How did you hear about us?", "First name",
-          "כמה שנות ניסיון יש לך?", "ציפיות שכר", "LinkedIn profile"]
+          "כמה שנות ניסיון יש לך?", "ציפיות שכר", "LinkedIn profile", "האם יש לך תואר מתאים?"]
     assert all(oq.is_open_question(q, "textarea") for q in yes), [q for q in yes if not oq.is_open_question(q, "textarea")]
     assert not any(oq.is_open_question(q, "textarea") for q in no), [q for q in no if oq.is_open_question(q, "textarea")]
     assert not oq.is_open_question("Why do you want to work here?", "select")
