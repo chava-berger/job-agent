@@ -151,6 +151,38 @@ class GeminiLLM:
         except Exception as e:
             raise LLMError("המודל לא החזיר מבנה תקין") from e
 
+    def web_search(self, prompt: str) -> tuple[str, list[str]]:
+        """Gemini grounded in Google Search. Returns the answer text and the grounding source URIs."""
+        from google.genai import errors, types
+
+        model = self.scoring_model
+        try:
+            response = self._client.models.generate_content(
+                model=model, contents=prompt,
+                config=types.GenerateContentConfig(tools=[types.Tool(google_search=types.GoogleSearch())],
+                                                   max_output_tokens=4000),
+            )
+        except errors.ClientError as e:
+            if e.code in (401, 403) or "API_KEY" in str(e):
+                raise LLMError("מפתח Gemini API לא תקין") from e
+            if e.code == 429:
+                raise LLMError("חריגה ממכסת Gemini (כולל חיפוש Google). ננסה שוב בסריקה הבאה") from e
+            raise LLMError(f"שגיאת Gemini API ({e.code})") from e
+        except errors.APIError as e:
+            raise LLMError(f"שגיאת Gemini API ({e.code})") from e
+        except OSError as e:
+            raise LLMError("אין חיבור ל-Gemini API") from e
+        usage = response.usage_metadata
+        if usage is not None:
+            record_usage(self._db, "discovery", model, usage.prompt_token_count or 0, usage.candidates_token_count or 0)
+        urls: list[str] = []
+        for cand in response.candidates or []:
+            meta = cand.grounding_metadata
+            for chunk in (meta.grounding_chunks or []) if meta else []:
+                if chunk.web and chunk.web.uri:
+                    urls.append(chunk.web.uri)
+        return response.text or "", urls
+
 
 def build_llm(db: Session | None = None) -> LLM | None:
     s = get_settings()

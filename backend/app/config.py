@@ -42,6 +42,12 @@ class Settings(BaseSettings):
     max_ai_scores_per_scan: int = 40  # cost cap: only the best heuristic matches get an AI score
     max_auto_documents_per_scan: int = 5
 
+    # automatic source discovery
+    discovery_enabled: bool = True  # master switch; per-method toggles live in the search preferences
+    discovery_catalog_probes_per_scan: int = 30  # how many catalog companies to look up per scan (cached 30 days)
+    discovery_web_min_hours: int = 20  # Gemini + Google Search at most once per this many hours
+    discovery_web_max_sources: int = 15  # new boards added from one web search
+
     # Daily digest delivery (optional). Without these the digest is only shown in the app.
     smtp_host: str = ""
     smtp_port: int = 587

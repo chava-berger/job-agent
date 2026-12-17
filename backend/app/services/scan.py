@@ -15,6 +15,7 @@ from app.models import Job, JobSource, Preferences, Profile, ScanRun
 from app.schemas import ProfileData, SearchPreferences
 from app.services import connectors
 from app.services.connectors import CONNECTORS, ConnectorError, Fetch, RawJob
+from app.services.discovery import run_discovery
 from app.services.documents import create_cover_letter, create_resume
 from app.services.search import hard_filter, score_heuristic, score_with_ai
 from app.services.textutil import detect_language, normalize
@@ -40,41 +41,81 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def run_scan(db: Session, llm: LLM | None, trigger: str = "manual", get: Fetch | None = None) -> ScanRun:
+def run_scan(db: Session, llm: LLM | None, trigger: str = "manual", get: Fetch | None = None,
+             force_web_discovery: bool = False, discovery_kw: dict | None = None) -> ScanRun:
     if not _scan_lock.acquire(blocking=False):
         raise ScanInProgress("סריקה כבר רצה כרגע")
     try:
-        return _run(db, llm, trigger, get or connectors.http_get_json)
+        run = ScanRun(trigger=trigger)
+        db.add(run)
+        db.commit()
+        try:
+            return _run(db, run, llm, get or connectors.http_get_json,
+                        {"force": force_web_discovery, **(discovery_kw or {})})
+        except Exception as e:  # noqa: BLE001 - never leave a run "in progress" forever
+            log.exception("scan %s crashed", run.id)
+            db.rollback()
+            run.errors = [*(run.errors or []), f"הסריקה נכשלה: {e.__class__.__name__}: {e}"]
+            run.finished_at = _now()
+            db.commit()
+            return run
     finally:
         _scan_lock.release()
 
 
-def _run(db: Session, llm: LLM | None, trigger: str, get: Fetch) -> ScanRun:
+def _run(db: Session, run: ScanRun, llm: LLM | None, get: Fetch, discovery_kw: dict) -> ScanRun:
     settings = get_settings()
-    run = ScanRun(trigger=trigger)
-    db.add(run)
-    db.commit()
-    stats = {"sources": 0, "fetched": 0, "new": 0, "duplicates": 0, "filtered": 0, "scored": 0,
-             "ai_scored": 0, "documents": 0}
+    prefs = load_preferences(db)
+    p = db.get(Profile, 1)
+    profile = ProfileData.model_validate(p.data) if p else None
+    try:
+        discovery = run_discovery(db, prefs, profile.headline if profile else "", get, **discovery_kw)
+    except Exception as e:  # noqa: BLE001 - discovery problems must not block scanning known sources
+        log.exception("discovery failed")
+        db.rollback()
+        discovery = {"error": f"{e.__class__.__name__}: {e}"}
+    stats: dict = {"discovery": discovery, "sources": 0, "fetched": 0, "new": 0, "duplicates": 0, "filtered": 0, "scored": 0,
+                   "ai_scored": 0, "documents": 0, "visible": 0, "low_score": 0, "per_source": []}
     errors: list[str] = []
+    web = discovery.get("web") or {}
+    if web.get("error"):
+        errors.append(f"חיפוש מקורות ברשת נכשל: {web['error']}")
+    cat = discovery.get("catalog") or {}
+    if cat.get("errors") and not cat.get("found"):
+        errors.append(f"גילוי מהקטלוג: {cat['errors']} בדיקות נכשלו בשגיאת רשת מול Greenhouse/Lever. "
+                      "בדקו חיבור לאינטרנט, וננסה שוב בסריקה הבאה.")
+    if discovery.get("error"):
+        errors.append(f"גילוי מקורות נכשל: {discovery['error']}")
     new_jobs: list[tuple[Job, RawJob]] = []
     seen_keys: set[str] = set()
 
     sources = db.scalars(select(JobSource).where(JobSource.enabled.is_(True))).all()
+    if not sources:
+        errors.append("אין מקורות פעילים. הפעילו גילוי אוטומטי או הוסיפו מקור בעמוד 'העדפות ומקורות'.")
     for src in sources:
         stats["sources"] += 1
+        detail = {"name": src.name, "kind": src.kind, "fetched": 0, "new": 0, "duplicates": 0, "error": ""}
+        stats["per_source"].append(detail)
         connector = CONNECTORS.get(src.kind)
         try:
             if connector is None:
                 raise ConnectorError(f"סוג מקור לא מוכר: {src.kind}")
             raws = connector.fetch(src.identifier, src.token, src.name, get)
             src.last_error = ""
-        except ConnectorError as e:
-            src.last_error = str(e)
-            errors.append(f"{src.name}: {e}")
+        except Exception as e:  # noqa: BLE001 - one broken source must not stop the others
+            msg = str(e) if isinstance(e, ConnectorError) else f"שגיאה לא צפויה: {e.__class__.__name__}: {e}"
+            if not isinstance(e, ConnectorError):
+                log.exception("source %s (%s %s) failed", src.name, src.kind, src.identifier)
+            src.last_error = msg
+            detail["error"] = msg
+            errors.append(f"{src.name}: {msg}")
             raws = []
+        log.info("source %s (%s %s): fetched %d", src.name, src.kind, src.identifier, len(raws))
         src.last_scan_at = _now()
         stats["fetched"] += len(raws)
+        detail["fetched"] = len(raws)
+        if not raws and not detail["error"]:
+            errors.append(f"{src.name}: המקור החזיר 0 משרות. בדקו שהמזהה נכון ושיש לחברה משרות פתוחות.")
         for raw in raws:
             if not raw.title:
                 continue
@@ -82,6 +123,7 @@ def _run(db: Session, llm: LLM | None, trigger: str, get: Fetch) -> ScanRun:
             existing = db.scalars(select(Job).where(Job.dedupe_key == key)).first()
             if existing is not None or key in seen_keys:
                 stats["duplicates"] += 1
+                detail["duplicates"] += 1
                 if existing is not None:
                     existing.last_seen_at = _now()
                 continue
@@ -94,12 +136,9 @@ def _run(db: Session, llm: LLM | None, trigger: str, get: Fetch) -> ScanRun:
                       posted_at=raw.posted_at, last_seen_at=_now(), status="new")
             db.add(job)
             new_jobs.append((job, raw))
+            detail["new"] += 1
         db.commit()
     stats["new"] = len(new_jobs)
-
-    prefs = load_preferences(db)
-    p = db.get(Profile, 1)
-    profile = ProfileData.model_validate(p.data) if p else None
 
     passed: list[Job] = []
     for job, raw in new_jobs:
@@ -126,6 +165,11 @@ def _run(db: Session, llm: LLM | None, trigger: str, get: Fetch) -> ScanRun:
                 except LLMError as e:
                     errors.append(f"ציון AI נכשל עבור {job.title}: {e}")
                     break  # same failure would repeat for every job (bad key, quota)
+    for job in passed:
+        if job.score is not None and job.score < prefs.min_score:
+            stats["low_score"] += 1
+        else:
+            stats["visible"] += 1
     db.commit()
 
     if profile is not None and p is not None and prefs.auto_documents_min_score is not None:

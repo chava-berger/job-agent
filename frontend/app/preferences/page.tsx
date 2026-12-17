@@ -132,6 +132,17 @@ export default function PreferencesPage() {
           <input type="checkbox" checked={prefs.digest_enabled} onChange={(e) => set("digest_enabled", e.target.checked)} />
           לשלוח סיכום יומי של משרות חדשות (מייל או טלגרם מוגדרים בקובץ ‎.env)
         </label>
+        <div className="space-y-2 md:col-span-3">
+          <div className="text-sm font-semibold">גילוי מקורות אוטומטי</div>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={prefs.discover_catalog} onChange={(e) => set("discover_catalog", e.target.checked)} />
+            לזהות לבד את לוחות המשרות של חברות טק מוכרות בישראל (חינם, דרך Greenhouse ו-Lever)
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={prefs.discover_web} onChange={(e) => set("discover_web", e.target.checked)} />
+            לחפש ברשת משרות שמתאימות לתפקידים ולמיקומים שלי (Gemini + Google Search, עד פעם ביום. דורש GEMINI_API_KEY. יש מכסה יומית חינמית ומעליה יש חיוב)
+          </label>
+        </div>
       </section>
 
       <AnswerBankSection />
@@ -139,7 +150,8 @@ export default function PreferencesPage() {
       <section className="card space-y-4">
         <div className="text-lg font-semibold">מקורות משרות</div>
         <p className="text-sm text-slate-600">
-          מוסיפים את עמודי הקריירה של חברות שמעניינות אתכם. המערכת קוראת מהם רק דרך ממשקי המשרות הפומביים שהחברות עצמן מפרסמות.
+          מקורות נוספים לבד כשהגילוי האוטומטי פועל, ואפשר להוסיף גם ידנית. מקור שנמחק לא יתווסף שוב אוטומטית.
+          המערכת קוראת מהם רק דרך ממשקי המשרות הפומביים שהחברות עצמן מפרסמות.
         </p>
         {sources.length > 0 && (
           <table className="w-full text-sm">
@@ -147,7 +159,14 @@ export default function PreferencesPage() {
             <tbody>
               {sources.map((s) => (
                 <tr key={s.id} className={`border-t border-slate-100 ${s.enabled ? "" : "opacity-50"}`}>
-                  <td className="py-2 font-medium">{s.name}</td>
+                  <td className="py-2 font-medium">
+                    {s.name}
+                    {s.origin !== "manual" && (
+                      <span className="ms-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-normal text-slate-600">
+                        {s.origin === "web" ? "נמצא ברשת" : "קטלוג"}
+                      </span>
+                    )}
+                  </td>
                   <td>{s.kind}</td>
                   <td dir="ltr" className="text-right">{s.identifier}</td>
                   <td className="text-xs">

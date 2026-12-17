@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Protocol
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 
@@ -44,6 +45,10 @@ class ConnectorError(RuntimeError):
     pass
 
 
+class BoardNotFound(ConnectorError):
+    """The board id does not exist (HTTP 404), as opposed to a network or server failure."""
+
+
 Fetch = Callable[[str, dict], Any]  # (url, params) -> parsed JSON
 
 
@@ -54,7 +59,7 @@ def http_get_json(url: str, params: dict) -> Any:
     except httpx.HTTPError as e:
         raise ConnectorError(f"שגיאת רשת: {e.__class__.__name__}") from e
     if r.status_code == 404:
-        raise ConnectorError("לוח המשרות לא נמצא (404). בדקו את המזהה.")
+        raise BoardNotFound("לוח המשרות לא נמצא (404). בדקו את המזהה.")
     if r.status_code in (401, 403):
         raise ConnectorError(f"אין הרשאה ({r.status_code}). בדקו את הטוקן.")
     if r.status_code >= 400:
@@ -131,18 +136,76 @@ def parse_dt(value: Any) -> datetime | None:
         return None
 
 
+def normalize_identifier(kind: str, value: str, token: str = "") -> tuple[str, str]:
+    """Accept either a bare board id or any careers-page/API URL and return (identifier, token).
+
+    Users tend to paste the URL of the careers page; a URL as identifier gives a 404 from the API.
+    """
+    v = (value or "").strip().strip("/")
+    if "://" not in v and not re.match(r"^[\w.-]+\.(io|co|com)/", v):
+        return v, token
+    u = urlparse(v if "://" in v else f"https://{v}")
+    host = (u.hostname or "").lower()
+    parts = [p for p in u.path.split("/") if p]
+    qs = parse_qs(u.query)
+    if kind == "greenhouse":
+        if "for" in qs:  # boards.greenhouse.io/embed/job_board?for=acme
+            return qs["for"][0], token
+        if "boards" in parts and parts.index("boards") + 1 < len(parts):  # boards-api .../v1/boards/acme/jobs
+            return parts[parts.index("boards") + 1], token
+        if "greenhouse.io" in host and parts:
+            return parts[0], token
+    elif kind == "lever":
+        if "lever.co" in host:
+            if "postings" in parts and parts.index("postings") + 1 < len(parts):
+                ident = parts[parts.index("postings") + 1]
+            elif parts:
+                ident = parts[0]
+            else:
+                return v, token
+            return (f"eu:{ident}" if ".eu." in f".{host}" else ident), token
+    elif kind == "comeet":
+        tok = token or (qs.get("token") or [""])[0]
+        if "company" in parts and parts.index("company") + 1 < len(parts):  # careers-api/2.0/company/UID/...
+            return parts[parts.index("company") + 1], tok
+        uid = next((p for p in reversed(parts) if re.fullmatch(r"[0-9A-F]{2}\.[0-9A-F]{3,}", p, re.I)), "")
+        if uid:  # comeet.com/jobs/acme/12.ABC
+            return uid, tok
+    return v, token
+
+
+def _parse_all(items: list, parse: Callable[[dict, str], "RawJob"], company: str) -> list["RawJob"]:
+    """Parse each posting on its own so one odd posting does not fail the whole source."""
+    out, bad = [], 0
+    for j in items:
+        try:
+            if isinstance(j, dict):
+                out.append(parse(j, company))
+            else:
+                bad += 1
+        except Exception:  # noqa: BLE001 - malformed posting from a third-party API
+            bad += 1
+    if items and not out:
+        raise ConnectorError(f"לא הצלחתי לקרוא אף אחת מ-{len(items)} המשרות שהמקור החזיר")
+    return out
+
+
 # ------------------------------------------------------------------ connectors
 
 class GreenhouseConnector:
     kind = "greenhouse"
 
     def fetch(self, identifier, token, company, get=http_get_json):
+        identifier, _ = normalize_identifier(self.kind, identifier)
         data = get(f"https://boards-api.greenhouse.io/v1/boards/{identifier}/jobs", {"content": "true"})
-        return [self.parse(j, company) for j in data.get("jobs", [])]
+        if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
+            raise ConnectorError("תשובה לא צפויה מ-Greenhouse")
+        return _parse_all(data["jobs"], self.parse, company)
 
     @staticmethod
     def parse(j: dict, company: str) -> RawJob:
-        location = (j.get("location") or {}).get("name", "") or ""
+        loc = j.get("location") or {}
+        location = (loc.get("name", "") if isinstance(loc, dict) else str(loc)) or ""
         description = html_to_text(j.get("content"))
         depts = ", ".join(d.get("name", "") for d in j.get("departments") or [] if d.get("name"))
         return RawJob(
@@ -157,14 +220,20 @@ class LeverConnector:
     kind = "lever"
 
     def fetch(self, identifier, token, company, get=http_get_json):
-        data = get(f"https://api.lever.co/v0/postings/{identifier}", {"mode": "json"})
+        identifier, _ = normalize_identifier(self.kind, identifier)
+        host = "api.lever.co"
+        if identifier.startswith("eu:"):  # EU-hosted accounts (jobs.eu.lever.co) live on a separate API host
+            host, identifier = "api.eu.lever.co", identifier[3:]
+        data = get(f"https://{host}/v0/postings/{identifier}", {"mode": "json"})
         if not isinstance(data, list):
             raise ConnectorError("תשובה לא צפויה מ-Lever")
-        return [self.parse(j, company) for j in data]
+        return _parse_all(data, self.parse, company)
 
     @staticmethod
     def parse(j: dict, company: str) -> RawJob:
         cats = j.get("categories") or {}
+        if not isinstance(cats, dict):
+            cats = {}
         parts = [j.get("descriptionPlain") or html_to_text(j.get("description"))]
         for lst in j.get("lists") or []:
             parts.append(lst.get("text", ""))
@@ -187,17 +256,20 @@ class ComeetConnector:
     kind = "comeet"
 
     def fetch(self, identifier, token, company, get=http_get_json):
+        identifier, token = normalize_identifier(self.kind, identifier, token)
         if not token:
             raise ConnectorError("ל-Comeet צריך גם טוקן (מופיע בקוד של עמוד המשרות של החברה).")
         data = get(f"https://www.comeet.co/careers-api/2.0/company/{identifier}/positions",
                    {"token": token, "details": "true"})
         if not isinstance(data, list):
             raise ConnectorError("תשובה לא צפויה מ-Comeet")
-        return [self.parse(j, company) for j in data]
+        return _parse_all(data, self.parse, company)
 
     @staticmethod
     def parse(j: dict, company: str) -> RawJob:
         loc = j.get("location") or {}
+        if isinstance(loc, str):
+            loc = {"name": loc}
         location = loc.get("name") or ", ".join(x for x in [loc.get("city"), loc.get("country")] if x)
         details = sorted(j.get("details") or [], key=lambda d: d.get("order", 0))
         description = "\n".join(f"{d.get('name', '')}\n{html_to_text(d.get('value'))}" for d in details).strip()
