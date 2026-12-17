@@ -7,6 +7,7 @@ from app.background import spawn
 from app.config import get_settings
 from app.db import SessionLocal, get_db
 from app.deps import get_llm
+from app.llm import build_llm
 from app.llm import LLM
 from app.models import AnswerBank, Application, Job
 from app.schemas import (AnswerIn, AnswerOut, ApplicationCreate, ApplicationOut, ApproveRequest, QueueSummary,
@@ -40,6 +41,7 @@ def _get(db: Session, app_id: int) -> Application:
 
 def _process_in_background() -> None:
     with SessionLocal() as db:
+        svc.auto_apply(db, build_llm(db))  # no-op unless auto-apply is on
         svc.process_approved(db)
 
 

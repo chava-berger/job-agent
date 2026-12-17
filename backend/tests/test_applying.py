@@ -300,3 +300,26 @@ def test_auto_apply_dry_run_respects_daily_limit(profile_client, monkeypatch, tm
             svc.process_approved(db)
     apps = {a["id"] for a in profile_client.get("/api/applications").json()}
     assert len(apps) == 1 and len(calls) == 1
+
+
+def test_switching_to_live_sends_jobs_tested_in_dry_run(profile_client, monkeypatch, tmp_path):
+    """dry_run tests used to block live mode: the jobs were already 'queued' and today's capacity was spent."""
+    from app.config import get_settings
+    c = profile_client
+    calls = []
+    _auto_setup(c, monkeypatch, tmp_path, calls, auto_apply=True, daily_application_limit=2)
+    monkeypatch.setattr(get_settings(), "submit_mode", "dry_run")
+
+    def fake_run(url, source, ctx, shots_dir, prefix, live, **kw):
+        calls.append((url, live))
+        return browser.FillResult(status="sent" if live else "dry_run_ok")
+    monkeypatch.setattr(browser, "run_form", fake_run)
+    c.post("/api/scan")
+    assert sorted(a["status"] for a in c.get("/api/applications").json()) == ["tested", "tested"]
+
+    monkeypatch.setattr(get_settings(), "submit_mode", "live")
+    assert c.post("/api/applications/process").status_code in (200, 202)  # the banner's "resume" / 15-min job
+    apps = c.get("/api/applications?view=tracking").json()
+    assert sorted(a["status"] for a in apps) == ["sent", "sent"]
+    assert [live for _, live in calls] == [False, False, True, True]
+    assert c.get("/api/applications/summary").json()["sent_today"] == 2

@@ -138,7 +138,8 @@ def auto_apply(db: Session, llm: LLM | None) -> dict:
     """Queue and approve found jobs when auto-apply is on.
 
     Eligible: jobs from scans that passed the hard filters, not marked "not relevant", never queued before,
-    and (optionally) with score >= auto_apply_min_score. Best scores first. Only as many as today's
+    and (optionally) with score >= auto_apply_min_score. Best scores first. In live mode, applications that
+    were only tested in dry_run are approved again first, so switching SUBMIT_MODE to live sends them. Only as many as today's
     remaining capacity are prepared, so documents aren't generated for jobs that can't be sent yet;
     the rest are picked up on later runs.
     """
@@ -149,20 +150,41 @@ def auto_apply(db: Session, llm: LLM | None) -> dict:
     if db.get(Profile, 1) is None:
         stats["error"] = "אין פרופיל"
         return stats
+    live = get_settings().submit_mode == "live"
+    waiting = db.scalar(select(func.count()).select_from(Application)
+                        .where(Application.status.in_(("approved", "submitting")))) or 0
+    if live:
+        used = sent_today(db) + waiting
+    else:
+        # In dry_run nothing is "sent"; count today's approvals so the 15-minute job doesn't keep preparing
+        # documents (LLM calls) for more and more jobs. These test runs don't use up live capacity.
+        used = max(approved_today(db), waiting)
+    capacity = max(0, prefs.daily_application_limit - used)
+
+    def ok_score(job: Job) -> bool:
+        return prefs.auto_apply_min_score is None or (job.score or 0) >= prefs.auto_apply_min_score
+
+    # After switching to live: forms that were only tested in dry_run go first. Their documents are ready.
+    tested = []
+    if live:
+        tested = [a for a in db.scalars(select(Application).where(Application.status == "tested")).all()
+                  if a.job is not None and a.job.status != "not_relevant" and ok_score(a.job)]
+        tested.sort(key=lambda a: (-(a.job.score or 0), a.id))
+    for app in tested[:capacity]:
+        app.approved_at = _now()
+        app.error = ""
+        log_event(app, "approved", "אושר אוטומטית להגשה אמיתית (נבדק קודם במצב בדיקה)")
+        db.commit()
+        stats["approved"] += 1
+    capacity -= stats["approved"]
+
     queued = select(Application.job_id)
     q = select(Job).where(Job.source != "manual", func.coalesce(Job.filtered_out, "") == "", Job.status != "not_relevant",
                           Job.id.not_in(queued))
-    jobs = [j for j in db.scalars(q).all()
-            if prefs.auto_apply_min_score is None or (j.score or 0) >= prefs.auto_apply_min_score]
+    jobs = [j for j in db.scalars(q).all() if ok_score(j)]
     jobs.sort(key=lambda j: (-(j.score or 0), j.id))
-    # Count today's approvals, not only live sends: in dry_run nothing is "sent", and without this the
-    # 15-minute job would keep preparing documents (LLM calls) for more and more jobs.
-    waiting_from_before = db.scalar(select(func.count()).select_from(Application)
-                                    .where(Application.status.in_(("approved", "submitting")),
-                                           Application.approved_at < _today_start())) or 0
-    used = max(sent_today(db), approved_today(db)) + waiting_from_before
-    capacity = max(0, prefs.daily_application_limit - used)
-    for job in jobs[:capacity]:
+    new_approved = 0
+    for job in jobs[:max(0, capacity)]:
         try:
             app = enqueue(db, job, llm, mark_interested=False)
         except Exception as e:  # noqa: BLE001 - LLM/profile problems: stop, retry on the next run
@@ -176,7 +198,8 @@ def auto_apply(db: Session, llm: LLM | None) -> dict:
         log_event(app, "approved", "אושר אוטומטית (הגשה אוטומטית)")
         db.commit()
         stats["approved"] += 1
-    stats["remaining"] = max(0, len(jobs) - stats["approved"])
+        new_approved += 1
+    stats["remaining"] = max(0, len(jobs) - new_approved) + max(0, len(tested) - (stats["approved"] - new_approved))
     log.info("auto-apply: %s", stats)
     return stats
 
