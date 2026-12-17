@@ -266,6 +266,7 @@ class ApplicationOut(BaseModel):
     resume_doc_id: int | None
     letter_doc_id: int | None
     answers: dict
+    ai_answers: dict = {}  # open question -> {answer, warnings}, written by the AI for this job
     missing: list[str]
     filled: list[dict]
     screenshots: list[str]

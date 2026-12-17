@@ -19,13 +19,14 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.llm import LLM
+from app.llm import LLM, build_llm
 from app.models import AnswerBank, Application, Document, Job, Profile
 from app.schemas import ProfileData
 from app.services import export
 from app.services.applying import browser
+from app.services.applying import open_questions
 from app.services.applying.fields import FillContext, question_key
-from app.services.documents import create_cover_letter, create_resume
+from app.services.documents import create_cover_letter, create_resume, job_keywords
 from app.services.scan import load_preferences
 
 log = logging.getLogger(__name__)
@@ -87,8 +88,8 @@ def sent_today(db: Session) -> int:
 def remember_answers(db: Session, answers: dict[str, str]) -> None:
     for q, a in answers.items():
         key = question_key(q)
-        if not key or not a.strip():
-            continue
+        if not key or not a.strip() or open_questions.is_open_question(q, "textarea"):
+            continue  # motivation answers are company-specific: never reuse them
         row = db.scalars(select(AnswerBank).where(AnswerBank.key == key)).first()
         if row is None:
             db.add(AnswerBank(key=key, question=q.strip(), answer=a.strip()))
@@ -252,9 +253,10 @@ def submit(db: Session, app: Application) -> Application:
         profile = ProfileData.model_validate(p.data)
         resume_path, letter_path, letter_text = _export_files(db, app, profile.contact.full_name)
         bank = {r.key: r.answer for r in db.scalars(select(AnswerBank)).all()}
-        answers = {**bank, **{question_key(q): a for q, a in (app.answers or {}).items()}}
-        ctx = FillContext(profile=profile, answers=answers, resume_path=resume_path, letter_path=letter_path,
-                          letter_text=letter_text)
+        own = {question_key(q): a for q, a in (app.answers or {}).items()}
+        ctx = FillContext(profile=profile, answers={**bank, **own}, resume_path=resume_path, letter_path=letter_path,
+                          letter_text=letter_text, app_answer_keys=set(own),
+                          open_answer=_open_answerer(db, app, profile))
         if not job.url:
             raise ApplicationError("למשרה אין קישור להגשה")
         result = browser.run_form(job.url, job.source, ctx, screenshots_dir(), f"app{app.id}-{int(_now().timestamp())}",
@@ -290,6 +292,29 @@ def submit(db: Session, app: Application) -> Application:
         log_event(app, "failed", result.error)
     db.commit()
     return app
+
+
+def _open_answerer(db: Session, app: Application, profile: ProfileData):
+    """AI answers for open motivation/fit questions, generated once per application and kept on it."""
+    llm_holder: dict = {}
+
+    def answer(f) -> str | None:
+        saved = (app.ai_answers or {}).get(f.label)
+        if saved and saved.get("answer"):
+            return saved["answer"]
+        if "llm" not in llm_holder:
+            llm_holder["llm"] = build_llm(db)
+            llm_holder["kw"] = job_keywords(db, app.job, profile, llm_holder["llm"])[0]
+        try:
+            text, warnings = open_questions.generate(f.label, f.kind, app.job.title, app.job.company,
+                                                     app.job.description, profile, llm_holder["kw"], llm_holder["llm"])
+        except Exception as e:  # noqa: BLE001 - leave the question to the user
+            log.warning("open question answer failed: %s", e)
+            text, warnings = None, [f"יצירת התשובה נכשלה: {e}"]
+        app.ai_answers = {**(app.ai_answers or {}), f.label: {"answer": text or "", "warnings": warnings}}
+        return text
+
+    return answer
 
 
 def set_status(db: Session, app: Application, status: str, note: str) -> Application:

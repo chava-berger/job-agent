@@ -47,6 +47,15 @@ export default function ApplicationsPage() {
                     <a className="text-[#3c5a85] hover:underline" target="_blank" rel="noreferrer"
                        href={appsApi.screenshotUrl(a.id, a.screenshots[a.screenshots.length - 1])}>צילום מסך</a>
                   )}
+                  {Object.values(a.ai_answers ?? {}).some((v) => v.answer) && (
+                    <details>
+                      <summary className="cursor-pointer text-slate-600">תשובות AI</summary>
+                      {Object.entries(a.ai_answers).filter(([, v]) => v.answer).map(([q, v]) => (
+                        <div key={q} className="mt-1"><div className="font-medium">{q}</div>
+                          <div className="whitespace-pre-wrap text-slate-600">{a.answers[q] ?? v.answer ?? "לא נוצרה תשובה"}</div></div>
+                      ))}
+                    </details>
+                  )}
                   {col.key !== "ready" && (
                     <select className="input !py-1 !text-xs" value="" onChange={(e) => e.target.value && move(a, e.target.value as TrackStatus)}>
                       <option value="">העברה ל...</option>

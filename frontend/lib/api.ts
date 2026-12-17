@@ -153,6 +153,7 @@ export interface Application {
   id: number; job_id: number; job_title: string; company: string; job_url: string; source: string;
   score: number | null; pros: string[]; cons: string[]; status: AppStatus;
   resume_doc_id: number | null; letter_doc_id: number | null; answers: Record<string, string>; missing: string[];
+  ai_answers: Record<string, { answer: string; warnings: string[] }>;
   filled: { label: string; value: string; source: string }[]; screenshots: string[]; mode: string; error: string;
   history: { at: string; status: string; note: string }[]; approved_at: string | null; submitted_at: string | null; created_at: string;
 }

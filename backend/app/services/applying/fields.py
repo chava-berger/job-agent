@@ -1,16 +1,19 @@
 """Decide what to put in each form field. Pure logic, no browser, so it is easy to test.
 
 Order: the application's own answers -> the answer bank -> profile facts (name, email, ...) -> files.
-A required field with no confident answer is reported as missing; the submission then stops and the
-application goes back to the approval queue with that question.
+Open motivation/fit questions ("why do you want to work here?") are answered by the AI per application
+(`open_answer` callback) and never taken from the answer bank. A required field with no confident answer is
+reported as missing; the submission then stops and the application goes back to the approval queue.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Callable
 
 from app.schemas import ProfileData
+from app.services.applying.open_questions import is_open_question
 from app.services.textutil import normalize
 
 
@@ -33,6 +36,8 @@ class FillContext:
     resume_path: str
     letter_path: str | None
     letter_text: str
+    app_answer_keys: set[str] = field(default_factory=set)  # keys answered on this application (not the bank)
+    open_answer: Callable[[FormField], str | None] | None = None  # AI answer for open motivation questions
 
 
 @dataclass
@@ -60,8 +65,7 @@ RULES: list[tuple[str, re.Pattern]] = [
     ("current_company", P(r"current (company|employer)|^company$|^org(anization)?$|חברה נוכחית|מקום עבודה נוכחי")),
     ("current_title", P(r"current (job )?title|^title$|תפקיד נוכחי")),
 ]
-COVER_TEXT_RX = P(r"cover.?letter|additional information|anything else|comments|tell us about yourself|"
-                  r"מכתב|הערות|מידע נוסף|ספר.? על עצמך")
+COVER_TEXT_RX = P(r"cover.?letter|additional information|anything else|comments|מכתב|הערות|מידע נוסף")
 COVER_FILE_RX = P(r"cover")
 RESUME_FILE_RX = P(r"resume|\bcv\b|curriculum|קורות|קו\"ח")
 YES = {"yes", "true", "כן", "1", "agree", "i agree", "מסכים", "מסכימה"}
@@ -114,6 +118,13 @@ def decide(f: FormField, ctx: FillContext) -> Decision:
         if RESUME_FILE_RX.search(hay) or not hay:
             return Decision(f, ctx.resume_path, "file")
         return Decision(f, None, "skip")
+
+    # open motivation/fit questions: this application's own answer, else the AI. Never the answer bank.
+    if is_open_question(f.label, f.kind) and not COVER_TEXT_RX.search(f.label):
+        if key and key in ctx.app_answer_keys:
+            return _typed(f, ctx.answers[key], "answer")
+        value = ctx.open_answer(f) if ctx.open_answer else None
+        return Decision(f, value, "ai") if value else Decision(f, None, "skip")
 
     # explicit answers win
     if key and key in ctx.answers:

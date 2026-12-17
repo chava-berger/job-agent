@@ -114,6 +114,20 @@ function QueueItem({ app, onChange, onRemove, onKick }: {
         </div>
       )}
 
+      {Object.values(app.ai_answers ?? {}).some((v) => v.answer) && (
+        <div className="space-y-2 rounded-lg bg-slate-50 p-3">
+          <div className="text-sm font-medium">תשובות שה-AI כתב לשאלות הפתוחות בטופס (אפשר לערוך, נשמר רק לבקשה הזאת)</div>
+          {Object.entries(app.ai_answers).filter(([, v]) => v.answer).map(([q, v]) => (
+            <div key={q}>
+              <label className="label">{q}</label>
+              <textarea className="input min-h-24" value={answers[q] ?? app.answers[q] ?? v.answer}
+                        onChange={(e) => setAnswers({ ...answers, [q]: e.target.value })} />
+              {v.warnings.map((w, i) => <div key={i} className="text-xs text-amber-700">{w}</div>)}
+            </div>
+          ))}
+        </div>
+      )}
+
       {(app.status === "manual" || app.status === "tested") && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <a className="btn-ghost" href={app.job_url} target="_blank" rel="noreferrer">פתיחת עמוד המשרה</a>
