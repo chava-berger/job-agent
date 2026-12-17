@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api, appsApi, searchApi, type BoardJob, type DocumentOut, type JobStatus, type ScanRun } from "@/lib/api";
 import DocumentCard from "@/app/components/DocumentCard";
@@ -28,11 +29,13 @@ export default function BoardPage() {
     try {
       const before = run?.id ?? 0;
       await searchApi.startScan();
-      for (let i = 0; i < 120; i++) {  // poll up to ~4 minutes
+      let done = false;
+      for (let i = 0; i < 120 && !done; i++) {  // poll up to ~4 minutes
         await new Promise((r) => setTimeout(r, 2000));
         const latest = (await searchApi.scanRuns())[0];
-        if (latest && latest.id > before && latest.finished_at) { setRun(latest); break; }
+        if (latest && latest.id > before && latest.finished_at) { setRun(latest); done = true; }
       }
+      if (!done) setError("הסריקה עדיין לא הסתיימה אחרי 4 דקות. בדקי את הלוג של ה-backend.");
       load();
     } catch (e) { setError((e as Error).message); }
     finally { setScanning(false); }
@@ -49,13 +52,7 @@ export default function BoardPage() {
         <h1 className="text-2xl font-bold">לוח משרות</h1>
         <button className="btn-primary" disabled={scanning} onClick={scan}>{scanning ? "סורק..." : "סריקה עכשיו"}</button>
       </div>
-      {run && (
-        <div className="text-sm text-slate-500">
-          סריקה אחרונה: {new Date(run.started_at).toLocaleString("he-IL")} ·{" "}
-          {run.stats.new ?? 0} חדשות, {run.stats.duplicates ?? 0} כפולות, {run.stats.filtered ?? 0} סוננו
-          {run.errors.length > 0 && <div className="mt-1 text-red-600">{run.errors.join(" · ")}</div>}
-        </div>
-      )}
+      {run && <ScanSummary run={run} />}
       {error && <div className="card border-red-200 bg-red-50 text-sm text-red-700">{error}</div>}
 
       <div className="flex flex-wrap items-center gap-2">
@@ -70,10 +67,41 @@ export default function BoardPage() {
 
       {jobs?.length === 0 && (
         <div className="card text-sm text-slate-600">
-          אין כאן משרות. {tab === "new" && "מוסיפים מקורות בעמוד 'העדפות ומקורות' ולוחצים על 'סריקה עכשיו'."}
+          אין כאן משרות.{" "}
+          {tab === "new" && !showHidden && run && (run.stats.filtered || run.stats.low_score)
+            ? "חלק מהמשרות הוסתרו (סוננו או קיבלו ציון נמוך). סמני 'להציג גם משרות שסוננו' כדי לראות אותן."
+            : tab === "new" && (!run || !run.stats.sources)
+              ? <>עדיין אין מקורות לסריקה. <Link className="text-blue-700 underline" href="/preferences">מוסיפים מקור בעמוד העדפות ומקורות</Link> ולוחצים על 'סריקה עכשיו'.</>
+              : null}
         </div>
       )}
       {jobs?.map((j) => <JobRow key={j.id} job={j} onStatus={(s) => setStatus(j, s)} />)}
+    </div>
+  );
+}
+
+function ScanSummary({ run }: { run: ScanRun }) {
+  const s = run.stats;
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="text-sm text-slate-600">
+      סריקה אחרונה: {new Date(run.started_at).toLocaleString("he-IL")}
+      {!run.finished_at && " (רצה כרגע)"} · {s.sources ?? 0} מקורות, {s.fetched ?? 0} משרות נמשכו: {s.new ?? 0} חדשות,{" "}
+      {s.duplicates ?? 0} כבר קיימות, {s.filtered ?? 0} סוננו
+      {s.low_score !== undefined && <>, {s.low_score} עם ציון נמוך, {s.visible ?? 0} מוצגות</>}
+      {(s.per_source?.length ?? 0) > 0 && (
+        <button className="ms-2 text-blue-700 underline" onClick={() => setOpen(!open)}>{open ? "הסתרת פירוט" : "פירוט לפי מקור"}</button>
+      )}
+      {open && (
+        <ul className="mt-1 space-y-0.5">
+          {s.per_source!.map((d, i) => (
+            <li key={i} className={d.error ? "text-red-600" : ""}>
+              {d.name} ({d.kind}): {d.error || `${d.fetched} נמשכו, ${d.new} חדשות, ${d.duplicates} כבר קיימות`}
+            </li>
+          ))}
+        </ul>
+      )}
+      {run.errors.length > 0 && <div className="mt-1 text-red-600">{run.errors.join(" · ")}</div>}
     </div>
   );
 }

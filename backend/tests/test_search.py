@@ -101,3 +101,47 @@ def test_source_error_is_reported(profile_client, monkeypatch):
     run = profile_client.get("/api/scan/runs").json()[0]
     assert run["errors"] and "Nope" in run["errors"][0]
     assert "404" in profile_client.get("/api/sources").json()[0]["last_error"]
+
+
+def test_identifier_from_url():
+    n = connectors.normalize_identifier
+    assert n("greenhouse", "https://boards.greenhouse.io/acme") == ("acme", "")
+    assert n("greenhouse", "https://job-boards.greenhouse.io/acme/jobs/123") == ("acme", "")
+    assert n("greenhouse", "https://boards.greenhouse.io/embed/job_board?for=acme") == ("acme", "")
+    assert n("greenhouse", "acme") == ("acme", "")
+    assert n("lever", "https://jobs.lever.co/beta/abc-123") == ("beta", "")
+    assert n("lever", "jobs.eu.lever.co/beta") == ("eu:beta", "")
+    assert n("comeet", "https://www.comeet.com/jobs/gamma/A1.B23", "tok") == ("A1.B23", "tok")
+    assert n("comeet", "https://www.comeet.co/careers-api/2.0/company/A1.B23/positions?token=XYZ") == ("A1.B23", "XYZ")
+    urls = []
+    LeverConnector().fetch("eu:beta", "", "Beta", lambda u, p: urls.append(u) or fx.LEVER)
+    assert urls == ["https://api.eu.lever.co/v0/postings/beta"]
+
+
+def test_source_url_saved_as_identifier(profile_client, monkeypatch):
+    monkeypatch.setattr(connectors, "http_get_json", fx.fake_get)
+    r = profile_client.post("/api/sources", json={"kind": "greenhouse", "name": "Acme",
+                                                  "identifier": "https://boards.greenhouse.io/acme"})
+    assert r.json()["identifier"] == "acme"
+
+
+def test_scan_without_sources_says_so(profile_client):
+    profile_client.post("/api/scan")
+    run = profile_client.get("/api/scan/runs").json()[0]
+    assert run["finished_at"] and "אין מקורות" in run["errors"][0]
+
+
+def test_unexpected_error_does_not_stop_scan(profile_client, monkeypatch):
+    def get(url, params):
+        if "lever" in url:
+            raise KeyError("boom")
+        return fx.fake_get(url, params)
+    monkeypatch.setattr(connectors, "http_get_json", get)
+    for kind, ident, name in [("lever", "beta", "Beta"), ("greenhouse", "acme", "Acme")]:
+        profile_client.post("/api/sources", json={"kind": kind, "identifier": ident, "name": name})
+    profile_client.post("/api/scan")
+    run = profile_client.get("/api/scan/runs").json()[0]
+    assert run["finished_at"] and any("Beta" in e and "KeyError" in e for e in run["errors"])
+    per = {d["name"]: d for d in run["stats"]["per_source"]}
+    assert per["Acme"]["fetched"] > 0 and per["Acme"]["error"] == "" and per["Beta"]["error"]
+    assert run["stats"]["visible"] + run["stats"]["low_score"] + run["stats"]["filtered"] == run["stats"]["new"]

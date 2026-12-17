@@ -93,7 +93,12 @@ export interface BoardJob {
   employment_type: string; source: string; posted_at: string | null; created_at: string; status: JobStatus;
   score: number | null; pros: string[]; cons: string[]; score_method: string; filtered_out: string; document_ids: number[];
 }
-export interface ScanRun { id: number; trigger: string; started_at: string; finished_at: string | null; stats: Record<string, number>; errors: string[] }
+export interface ScanSourceDetail { name: string; kind: string; fetched: number; new: number; duplicates: number; error: string }
+export interface ScanStats {
+  sources?: number; fetched?: number; new?: number; duplicates?: number; filtered?: number; scored?: number;
+  ai_scored?: number; documents?: number; visible?: number; low_score?: number; per_source?: ScanSourceDetail[];
+}
+export interface ScanRun { id: number; trigger: string; started_at: string; finished_at: string | null; stats: ScanStats; errors: string[] }
 export interface NotificationOut { id: number; kind: string; title: string; body: string; channels: string[]; errors: string[]; created_at: string }
 
 export const searchApi = {
@@ -125,9 +130,9 @@ export const SENIORITY: { value: Seniority; label: string }[] = [
   { value: "senior", label: "בכיר" }, { value: "lead", label: "ראש צוות" }, { value: "manager", label: "ניהול" },
 ];
 export const SOURCE_KINDS: { value: SourceKind; label: string; idHelp: string; needsToken?: boolean }[] = [
-  { value: "comeet", label: "Comeet", idHelp: "מזהה החברה (company UID), למשל 12.ABC", needsToken: true },
-  { value: "greenhouse", label: "Greenhouse", idHelp: "שם הלוח מהכתובת boards.greenhouse.io/<שם>" },
-  { value: "lever", label: "Lever", idHelp: "שם החברה מהכתובת jobs.lever.co/<שם>" },
+  { value: "comeet", label: "Comeet", idHelp: "מזהה החברה (UID, למשל 12.ABC) או כתובת עמוד המשרות", needsToken: true },
+  { value: "greenhouse", label: "Greenhouse", idHelp: "שם הלוח, או כתובת boards.greenhouse.io/<שם>" },
+  { value: "lever", label: "Lever", idHelp: "שם החברה, או כתובת jobs.lever.co/<שם>" },
 ];
 
 // ------------------------------------------------------------------ phase 3: applications

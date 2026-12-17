@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -7,11 +9,12 @@ from app.llm import build_llm
 from app.models import Document, Job, JobSource, Notification, Preferences, ScanRun
 from app.schemas import BoardJob, NotificationOut, ScanRunOut, SearchPreferences, SourceIn, SourceOut
 from app.services import connectors
-from app.services.connectors import CONNECTORS, ConnectorError
+from app.services.connectors import CONNECTORS, ConnectorError, normalize_identifier
 from app.services.notify import send_daily_digest
 from app.services.scan import ScanInProgress, _scan_lock, load_preferences, run_scan
 
 router = APIRouter(prefix="/api", tags=["search"])
+log = logging.getLogger(__name__)
 
 
 # ------------------------------------------------------------------ preferences
@@ -51,7 +54,8 @@ def list_sources(db: Session = Depends(get_db)):
 
 @router.post("/sources", response_model=SourceOut, status_code=201)
 def add_source(body: SourceIn, db: Session = Depends(get_db)):
-    s = JobSource(**{**body.model_dump(), "identifier": body.identifier.strip().strip("/")})
+    ident, token = normalize_identifier(body.kind, body.identifier, body.token)
+    s = JobSource(**{**body.model_dump(), "identifier": ident, "token": token})
     db.add(s)
     db.commit()
     return _source_out(s)
@@ -60,7 +64,8 @@ def add_source(body: SourceIn, db: Session = Depends(get_db)):
 @router.put("/sources/{source_id}", response_model=SourceOut)
 def update_source(source_id: int, body: SourceIn, db: Session = Depends(get_db)):
     s = _get_source(db, source_id)
-    for k, v in body.model_dump().items():
+    ident, token = normalize_identifier(body.kind, body.identifier, body.token)
+    for k, v in {**body.model_dump(), "identifier": ident, "token": token}.items():
         setattr(s, k, v)
     db.commit()
     return _source_out(s)
@@ -80,6 +85,9 @@ def test_source(source_id: int, db: Session = Depends(get_db)):
         jobs = CONNECTORS[s.kind].fetch(s.identifier, s.token, s.name, connectors.http_get_json)
     except ConnectorError as e:
         raise HTTPException(400, str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        log.exception("testing source %s failed", s.id)
+        raise HTTPException(400, f"שגיאה לא צפויה: {e.__class__.__name__}: {e}") from e
     return {"count": len(jobs), "sample": [j.title for j in jobs[:5]]}
 
 
