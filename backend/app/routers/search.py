@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.db import SessionLocal, get_db
 from app.llm import build_llm
-from app.models import Document, Job, JobSource, Notification, Preferences, ScanRun
+from app.models import Application, Document, Job, JobSource, Notification, Preferences, ScanRun
 from app.schemas import BoardJob, NotificationOut, ScanRunOut, SearchPreferences, SourceIn, SourceOut
 from app.services import connectors
 from app.services.connectors import CONNECTORS, ConnectorError, normalize_identifier
@@ -140,14 +140,18 @@ def board(status: str = "new", show_hidden: bool = False, db: Session = Depends(
         jobs = [j for j in jobs if not j.filtered_out and (j.score is None or j.score >= prefs.min_score)]
     jobs.sort(key=lambda j: (j.score is None, -(j.score or 0), -(j.id)))
     doc_ids: dict[int, list[int]] = {}
+    app_status: dict[int, str] = {}
     if jobs:
+        for a in db.scalars(select(Application).where(Application.job_id.in_([j.id for j in jobs]))).all():
+            app_status[a.job_id] = a.status
         for d in db.scalars(select(Document).where(Document.job_id.in_([j.id for j in jobs]))).all():
             doc_ids.setdefault(d.job_id, []).append(d.id)
     return [BoardJob(id=j.id, title=j.title, company=j.company, url=j.url, location=j.location,
                      work_mode=j.work_mode, employment_type=j.employment_type, source=j.source,
                      posted_at=j.posted_at, created_at=j.created_at, status=j.status, score=j.score,
                      pros=j.pros or [], cons=j.cons or [], score_method=j.score_method,
-                     filtered_out=j.filtered_out, document_ids=doc_ids.get(j.id, [])) for j in jobs[:300]]
+                     filtered_out=j.filtered_out, document_ids=doc_ids.get(j.id, []),
+                     application_status=app_status.get(j.id, "")) for j in jobs[:300]]
 
 
 # ------------------------------------------------------------------ digest

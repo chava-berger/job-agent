@@ -56,7 +56,7 @@ def screenshots_dir() -> Path:
 
 # ------------------------------------------------------------------ queue
 
-def enqueue(db: Session, job: Job, llm: LLM | None) -> Application:
+def enqueue(db: Session, job: Job, llm: LLM | None, mark_interested: bool = True) -> Application:
     existing = db.scalars(select(Application).where(Application.job_id == job.id)).first()
     if existing is not None:
         return existing
@@ -72,7 +72,8 @@ def enqueue(db: Session, job: Job, llm: LLM | None) -> Application:
     app = Application(job_id=job.id, resume_doc_id=resume.id, letter_doc_id=letter.id, answers={}, missing=[],
                       filled=[], screenshots=[], history=[])
     log_event(app, "pending", "נוסף לתור האישור")
-    job.status = "interested"
+    if mark_interested:  # a manual "apply" moves the job to "interested"; auto-apply leaves the board as is
+        job.status = "interested"
     db.add(app)
     db.commit()
     return app
@@ -163,7 +164,7 @@ def auto_apply(db: Session, llm: LLM | None) -> dict:
     capacity = max(0, prefs.daily_application_limit - used)
     for job in jobs[:capacity]:
         try:
-            app = enqueue(db, job, llm)
+            app = enqueue(db, job, llm, mark_interested=False)
         except Exception as e:  # noqa: BLE001 - LLM/profile problems: stop, retry on the next run
             log.warning("auto-apply: preparing %s failed: %s", job.id, e)
             stats["error"] = f"הכנת מסמכים ל-{job.title} נכשלה: {e}"

@@ -259,6 +259,8 @@ def test_auto_apply_submits_found_jobs_within_limit(profile_client, monkeypatch,
                  + c.get("/api/applications").json()}.values())
     assert len(apps) == 1 and len(calls) == 1 and apps[0]["status"] == "sent"
     assert apps[0]["history"][1]["note"].startswith("אושר אוטומטית")
+    board = {j["id"]: j for j in c.get("/api/board").json()}  # auto-applied jobs stay on the "new" tab
+    assert board[apps[0]["job_id"]]["application_status"] == "sent"
 
     with SessionLocal() as db:  # limit reached: nothing more today
         assert svc.auto_apply(db, None)["approved"] == 0
