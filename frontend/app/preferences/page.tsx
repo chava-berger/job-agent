@@ -8,6 +8,9 @@ import {
 import { CheckGroup, ListInput } from "@/app/components/fields";
 import AnswerBankSection from "@/app/components/AnswerBank";
 
+const toInt = (v: string): number | null => (v.trim() === "" || Number.isNaN(Number(v)) ? null : Math.round(Number(v)));
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+
 const blankSource = (): SourceIn => ({ kind: "greenhouse", name: "", identifier: "", token: "", enabled: true });
 
 export default function PreferencesPage() {
@@ -79,8 +82,8 @@ export default function PreferencesPage() {
         <CheckGroup label="רמת ניסיון" options={SENIORITY} value={prefs.seniority} onChange={(v) => set("seniority", v)} />
         <div>
           <label className="label">שכר חודשי מינימלי בש&quot;ח (רק כשהמשרה מציינת שכר)</label>
-          <input className="input" type="number" value={prefs.min_salary ?? ""}
-                 onChange={(e) => set("min_salary", e.target.value ? Number(e.target.value) : null)} />
+          <input className="input" type="number" min={0} step={500} value={prefs.min_salary ?? ""}
+                 onChange={(e) => set("min_salary", toInt(e.target.value))} />
         </div>
         <ListInput label="רק החברות האלה (ריק = כל החברות)" value={prefs.include_companies} onChange={(v) => set("include_companies", v)} />
         <ListInput label="חברות לחסימה" value={prefs.exclude_companies} onChange={(v) => set("exclude_companies", v)} />
@@ -104,8 +107,8 @@ export default function PreferencesPage() {
           <>
             <div>
               <label className="label">מציון</label>
-              <input className="input" type="number" min={0} max={100} value={prefs.auto_documents_min_score}
-                     onChange={(e) => set("auto_documents_min_score", Number(e.target.value))} />
+              <input className="input" type="number" min={0} max={100} step={1} value={prefs.auto_documents_min_score ?? ""}
+                     onChange={(e) => set("auto_documents_min_score", clamp(toInt(e.target.value) ?? 0, 0, 100))} />
             </div>
             <div>
               <label className="label">טון המכתב</label>
@@ -118,8 +121,8 @@ export default function PreferencesPage() {
         )}
         <div>
           <label className="label">מגבלת הגשות ליום</label>
-          <input className="input" type="number" min={0} max={100} value={prefs.daily_application_limit}
-                 onChange={(e) => set("daily_application_limit", Number(e.target.value))} />
+          <input className="input" type="number" min={0} max={100} step={1} value={prefs.daily_application_limit}
+                 onChange={(e) => set("daily_application_limit", clamp(toInt(e.target.value) ?? 0, 0, 100))} />
         </div>
         <label className="flex items-center gap-2 text-sm md:col-span-2">
           <input type="checkbox" checked={prefs.applications_paused} onChange={(e) => set("applications_paused", e.target.checked)} />
