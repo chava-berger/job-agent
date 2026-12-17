@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}" dir="{{ 'rtl' if lang == 'he' else 'ltr' }}">
+<head><meta charset="utf-8"><title>{{ L.cover_letter }}</title><style>{{ css|safe }}</style></head>
+<body class="letter">
+  <h1>{{ c.signature }}</h1>
+  <div class="contact">{% for item in c.contact_line %}<span>{{ item }}</span>{% endfor %}</div>
+  <div class="meta">{{ c.date }}{% if c.company %}<br>{{ c.company }}{% endif %}{% if c.job_title %}<br>{{ L.re }}: {{ c.job_title }}{% endif %}</div>
+  <p>{{ c.greeting }}</p>
+  {% for p in c.paragraphs %}<p>{{ p }}</p>{% endfor %}
+  <p>{{ c.closing }}<br>{{ c.signature }}</p>
+</body></html>

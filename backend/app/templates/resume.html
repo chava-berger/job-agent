@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}" dir="{{ 'rtl' if lang == 'he' else 'ltr' }}">
+<head><meta charset="utf-8"><title>{{ r.contact.full_name }}</title><style>{{ css|safe }}</style></head>
+<body>
+  <h1>{{ r.contact.full_name }}</h1>
+  {% if r.headline %}<div class="headline">{{ r.headline }}</div>{% endif %}
+  <div class="contact">
+    {% for item in [r.contact.email, r.contact.phone, r.contact.location] + r.contact.links %}{% if item %}<span>{{ item }}</span>{% endif %}{% endfor %}
+  </div>
+  {% if r.summary %}<h2>{{ L.summary }}</h2><p>{{ r.summary }}</p>{% endif %}
+  {% if r.experience %}<h2>{{ L.experience }}</h2>
+    {% for e in r.experience %}<div class="role">
+      <div class="role-head"><span>{{ e.title }}</span><span class="dates">{{ e.start }}{% if e.end %} – {{ e.end }}{% endif %}</span></div>
+      {% if e.company or e.location %}<div class="role-sub">{{ e.company }}{% if e.company and e.location %}, {% endif %}{{ e.location }}</div>{% endif %}
+      {% if e.bullets %}<ul>{% for b in e.bullets %}<li>{{ b }}</li>{% endfor %}</ul>{% endif %}
+    </div>{% endfor %}
+  {% endif %}
+  {% if r.education %}<h2>{{ L.education }}</h2>
+    {% for ed in r.education %}<div class="role">
+      <div class="role-head"><span>{{ ed.degree }}</span><span class="dates">{{ ed.start }}{% if ed.start and ed.end %} – {% endif %}{{ ed.end }}</span></div>
+      {% if ed.institution %}<div class="role-sub">{{ ed.institution }}</div>{% endif %}
+      {% if ed.details %}<div>{{ ed.details }}</div>{% endif %}
+    </div>{% endfor %}
+  {% endif %}
+  {% if r.skills %}<h2>{{ L.skills }}</h2><div class="skills">{{ r.skills | join(' · ') }}</div>{% endif %}
+  {% if r.languages %}<h2>{{ L.languages }}</h2><div>{% for l in r.languages %}{{ l.name }}{% if l.level %} ({{ l.level }}){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}
+</body></html>

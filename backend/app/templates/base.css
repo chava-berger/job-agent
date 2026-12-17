@@ -1,0 +1,18 @@
+@page { size: A4; margin: 16mm 16mm 16mm 16mm; }
+* { box-sizing: border-box; }
+body { font-family: "Noto Sans Hebrew", "Arial", "DejaVu Sans", sans-serif; font-size: 10.5pt; line-height: 1.45; color: #1d2430; margin: 0; }
+h1 { font-size: 20pt; margin: 0 0 2pt; letter-spacing: .2pt; }
+.headline { font-size: 11.5pt; color: #3c5a85; margin-bottom: 4pt; }
+.contact { font-size: 9.5pt; color: #4a5568; margin-bottom: 10pt; }
+.contact span + span::before { content: " · "; }
+h2 { font-size: 11pt; text-transform: uppercase; letter-spacing: .6pt; color: #3c5a85; border-bottom: 1px solid #c9d3e0; padding-bottom: 2pt; margin: 12pt 0 6pt; }
+.role { margin-bottom: 7pt; page-break-inside: avoid; }
+.role-head { display: flex; justify-content: space-between; font-weight: bold; }
+.role-sub { color: #4a5568; font-size: 9.5pt; }
+.dates { color: #4a5568; font-weight: normal; font-size: 9.5pt; white-space: nowrap; }
+ul { margin: 3pt 0 0; padding-inline-start: 14pt; }
+li { margin-bottom: 1.5pt; }
+.skills { line-height: 1.6; }
+p { margin: 0 0 9pt; }
+.letter { font-size: 11pt; line-height: 1.6; }
+.letter .meta { margin-bottom: 18pt; color: #4a5568; }
