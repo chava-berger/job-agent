@@ -1,0 +1,242 @@
+"""Application lifecycle: queue -> user approval -> submission (Playwright) -> tracking.
+
+Nothing is ever submitted without an explicit approval of that specific application. The daily limit
+and the global pause are checked again right before each submission.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import threading
+from datetime import datetime, time, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.llm import LLM
+from app.models import AnswerBank, Application, Document, Job, Profile
+from app.schemas import ProfileData
+from app.services import export
+from app.services.applying import browser
+from app.services.applying.fields import FillContext, question_key
+from app.services.documents import create_cover_letter, create_resume
+from app.services.scan import load_preferences
+
+log = logging.getLogger(__name__)
+_submit_lock = threading.Lock()
+
+
+class ApplicationError(RuntimeError):
+    pass
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def log_event(app: Application, status: str, note: str = "") -> None:
+    app.status = status
+    app.history = [*(app.history or []), {"at": _now().isoformat(), "status": status, "note": note}]
+
+
+def data_dir() -> Path:
+    return Path(get_settings().data_dir)
+
+
+def screenshots_dir() -> Path:
+    return data_dir() / "screenshots"
+
+
+# ------------------------------------------------------------------ queue
+
+def enqueue(db: Session, job: Job, llm: LLM | None) -> Application:
+    existing = db.scalars(select(Application).where(Application.job_id == job.id)).first()
+    if existing is not None:
+        return existing
+    p = db.get(Profile, 1)
+    if p is None:
+        raise ApplicationError("אין פרופיל. העלו קו\"ח קודם.")
+    profile = ProfileData.model_validate(p.data)
+    prefs = load_preferences(db)
+    docs = db.scalars(select(Document).where(Document.job_id == job.id).order_by(Document.id.desc())).all()
+    resume = next((d for d in docs if d.kind == "resume"), None) or create_resume(db, job, p, profile, None, llm)
+    letter = next((d for d in docs if d.kind == "cover_letter"), None) or \
+        create_cover_letter(db, job, p, profile, prefs.auto_documents_tone, None, llm)
+    app = Application(job_id=job.id, resume_doc_id=resume.id, letter_doc_id=letter.id, answers={}, missing=[],
+                      filled=[], screenshots=[], history=[])
+    log_event(app, "pending", "נוסף לתור האישור")
+    job.status = "interested"
+    db.add(app)
+    db.commit()
+    return app
+
+
+def sent_today(db: Session) -> int:
+    tz = ZoneInfo(get_settings().timezone)
+    start = datetime.combine(datetime.now(tz).date(), time.min, tzinfo=tz).astimezone(timezone.utc)
+    return db.scalar(select(func.count()).select_from(Application)
+                     .where(Application.submitted_at >= start, Application.mode == "live")) or 0
+
+
+def remember_answers(db: Session, answers: dict[str, str]) -> None:
+    for q, a in answers.items():
+        key = question_key(q)
+        if not key or not a.strip():
+            continue
+        row = db.scalars(select(AnswerBank).where(AnswerBank.key == key)).first()
+        if row is None:
+            db.add(AnswerBank(key=key, question=q.strip(), answer=a.strip()))
+        else:
+            row.answer = a.strip()
+
+
+def approve(db: Session, app: Application, answers: dict[str, str], remember: bool) -> Application:
+    if app.status not in ("pending", "needs_input", "tested", "failed", "manual"):
+        raise ApplicationError("אפשר לאשר רק בקשה שממתינה לאישור")
+    clean = {q: a for q, a in answers.items() if a and a.strip()}
+    app.answers = {**(app.answers or {}), **clean}
+    if remember:
+        remember_answers(db, clean)
+    prefs = load_preferences(db)
+    if get_settings().submit_mode == "live" and sent_today(db) >= prefs.daily_application_limit:
+        raise ApplicationError(f"הגעתם למגבלת ההגשות היומית ({prefs.daily_application_limit}).")
+    app.approved_at = _now()
+    app.missing = []
+    app.error = ""
+    log_event(app, "approved", "אושר להגשה")
+    db.commit()
+    return app
+
+
+def decline(db: Session, app: Application) -> Application:
+    if app.status in ("sent", "viewed", "interview", "rejected", "offer"):
+        raise ApplicationError("הבקשה כבר נשלחה")
+    log_event(app, "declined", "נדחה בתור האישור")
+    app.job.status = "not_relevant"
+    db.commit()
+    return app
+
+
+# ------------------------------------------------------------------ submission
+
+def process_approved(db: Session) -> list[int]:
+    """Submit every approved application, respecting pause and the daily limit. Returns processed ids."""
+    if not _submit_lock.acquire(blocking=False):
+        return []
+    try:
+        done = []
+        while True:
+            prefs = load_preferences(db)
+            if prefs.applications_paused:
+                break
+            live = get_settings().submit_mode == "live"
+            if live and sent_today(db) >= prefs.daily_application_limit:
+                break
+            app = db.scalars(select(Application).where(Application.status == "approved")
+                             .order_by(Application.approved_at)).first()
+            if app is None:
+                break
+            submit(db, app)
+            done.append(app.id)
+        return done
+    finally:
+        _submit_lock.release()
+
+
+def _export_files(db: Session, app: Application, name: str) -> tuple[str, str | None, str]:
+    folder = data_dir() / "applications" / str(app.id)
+    folder.mkdir(parents=True, exist_ok=True)
+    base = re.sub(r"[^\w\- ]+", "", name).strip() or "Candidate"
+
+    def write(doc: Document, label: str) -> str:
+        html = export.resume_html(doc.content, doc.language) if doc.kind == "resume" \
+            else export.cover_letter_html(doc.content, doc.language)
+        try:
+            path = folder / f"{base} - {label}.pdf"
+            path.write_bytes(export.html_to_pdf(html))
+        except (OSError, ImportError):  # no pango: fall back to Word
+            path = folder / f"{base} - {label}.docx"
+            data = export.resume_docx(doc.content, doc.language) if doc.kind == "resume" \
+                else export.cover_letter_docx(doc.content, doc.language)
+            path.write_bytes(data)
+        return str(path)
+
+    resume = db.get(Document, app.resume_doc_id) if app.resume_doc_id else None
+    letter = db.get(Document, app.letter_doc_id) if app.letter_doc_id else None
+    if resume is None:
+        raise ApplicationError("חסר קו\"ח לבקשה")
+    letter_text = ""
+    letter_path = None
+    if letter is not None:
+        c = letter.content
+        letter_text = "\n\n".join([c.get("greeting", ""), *c.get("paragraphs", []),
+                                   f"{c.get('closing', '')}\n{c.get('signature', '')}"]).strip()
+        letter_path = write(letter, "Cover Letter" if letter.language == "en" else "מכתב מקדים")
+    return write(resume, "Resume" if resume.language == "en" else "קורות חיים"), letter_path, letter_text
+
+
+def submit(db: Session, app: Application) -> Application:
+    s = get_settings()
+    live = s.submit_mode == "live"
+    log_event(app, "submitting", "מילוי הטופס" + ("" if live else " (בדיקה בלבד, בלי שליחה)"))
+    db.commit()
+    job = app.job
+    try:
+        p = db.get(Profile, 1)
+        profile = ProfileData.model_validate(p.data)
+        resume_path, letter_path, letter_text = _export_files(db, app, profile.contact.full_name)
+        bank = {r.key: r.answer for r in db.scalars(select(AnswerBank)).all()}
+        answers = {**bank, **{question_key(q): a for q, a in (app.answers or {}).items()}}
+        ctx = FillContext(profile=profile, answers=answers, resume_path=resume_path, letter_path=letter_path,
+                          letter_text=letter_text)
+        if not job.url:
+            raise ApplicationError("למשרה אין קישור להגשה")
+        result = browser.run_form(job.url, job.source, ctx, screenshots_dir(), f"app{app.id}-{int(_now().timestamp())}",
+                                  live=live, headless=s.playwright_headless,
+                                  executable_path=s.playwright_executable_path, timeout_s=s.submit_timeout_seconds)
+    except ApplicationError as e:
+        app.error = str(e)
+        log_event(app, "failed", str(e))
+        db.commit()
+        return app
+    except Exception as e:  # browser not installed, etc. Never leave an application stuck in "submitting".
+        log.exception("submission crashed")
+        app.error = f"שגיאה: {e.__class__.__name__}: {str(e).splitlines()[0][:200] if str(e) else ''}"
+        log_event(app, "failed", app.error)
+        db.commit()
+        return app
+
+    app.mode = "live" if live else "dry_run"
+    app.filled = result.filled
+    app.screenshots = [*(app.screenshots or []), *result.screenshots]
+    app.missing = result.missing
+    app.error = result.error
+    if result.status == "sent":
+        app.submitted_at = _now()
+        log_event(app, "sent", "נשלח")
+    elif result.status == "dry_run_ok":
+        log_event(app, "tested", "הטופס מולא בהצלחה במצב בדיקה ולא נשלח")
+    elif result.status == "needs_input":
+        log_event(app, "needs_input", "שאלות בלי תשובה: " + "; ".join(result.missing))
+    elif result.status == "manual":
+        log_event(app, "manual", result.error)
+    else:
+        log_event(app, "failed", result.error)
+    db.commit()
+    return app
+
+
+def set_status(db: Session, app: Application, status: str, note: str) -> Application:
+    allowed_from = {"sent", "viewed", "interview", "rejected", "offer", "withdrawn", "manual", "failed", "tested"}
+    if app.status not in allowed_from:
+        raise ApplicationError("אפשר לעדכן סטטוס רק אחרי שליחה (או לסמן שהוגש ידנית)")
+    if status == "sent" and app.submitted_at is None:
+        app.submitted_at = _now()
+        app.mode = app.mode or "manual"
+    log_event(app, status, note)
+    db.commit()
+    return app

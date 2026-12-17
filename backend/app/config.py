@@ -53,6 +53,13 @@ class Settings(BaseSettings):
     telegram_chat_id: str = ""
     app_url: str = "http://localhost:3000"
 
+    # Applying (phase 3). dry_run fills the form and takes a screenshot but never clicks submit.
+    submit_mode: str = "dry_run"  # dry_run | live
+    playwright_headless: bool = True
+    playwright_executable_path: str = ""  # empty = Playwright's own browser (`playwright install chromium`)
+    submit_timeout_seconds: int = 60
+    data_dir: str = str(BASE_DIR / "data")
+
     cors_origins: str = "http://localhost:3000"
     max_upload_mb: int = 10
 

@@ -8,6 +8,8 @@ const NAV = [
   { href: "/", label: "ראשי" },
   { href: "/profile", label: "הפרופיל שלי" },
   { href: "/board", label: "לוח משרות" },
+  { href: "/queue", label: "תור אישור" },
+  { href: "/applications", label: "הגשות" },
   { href: "/preferences", label: "העדפות ומקורות" },
   { href: "/tailor", label: "התאמה ידנית" },
   { href: "/documents", label: "מסמכים" },
