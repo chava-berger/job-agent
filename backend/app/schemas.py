@@ -149,6 +149,8 @@ class SearchPreferences(BaseModel):
                                                  description="Prepare resume + letter automatically above this score")
     auto_documents_tone: Tone = "professional"
     digest_enabled: bool = True
+    discover_catalog: bool = True  # find boards of known companies automatically
+    discover_web: bool = True  # Gemini + Google Search for boards matching the roles
 
     @field_validator("min_salary", "auto_documents_min_score", mode="before")
     @classmethod
@@ -192,6 +194,7 @@ class SourceIn(BaseModel):
 
 class SourceOut(SourceIn):
     id: int
+    origin: str = "manual"  # manual | catalog | web
     last_scan_at: datetime | None
     last_error: str
 

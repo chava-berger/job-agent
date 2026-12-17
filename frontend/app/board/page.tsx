@@ -24,11 +24,11 @@ export default function BoardPage() {
   }, [tab, showHidden]);
   useEffect(load, [load]);
 
-  async function scan() {
+  async function scan(discoverNow = false) {
     setError(""); setScanning(true);
     try {
       const before = run?.id ?? 0;
-      await searchApi.startScan();
+      await searchApi.startScan(discoverNow);
       let done = false;
       for (let i = 0; i < 120 && !done; i++) {  // poll up to ~4 minutes
         await new Promise((r) => setTimeout(r, 2000));
@@ -50,7 +50,11 @@ export default function BoardPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">לוח משרות</h1>
-        <button className="btn-primary" disabled={scanning} onClick={scan}>{scanning ? "סורק..." : "סריקה עכשיו"}</button>
+        <div className="flex gap-2">
+          <button className="btn-ghost" disabled={scanning} onClick={() => scan(true)}
+                  title="מחפש ברשת לוחות משרות חדשים לפני הסריקה, גם אם החיפוש כבר רץ היום">סריקה + חיפוש מקורות ברשת</button>
+          <button className="btn-primary" disabled={scanning} onClick={() => scan()}>{scanning ? "סורק..." : "סריקה עכשיו"}</button>
+        </div>
       </div>
       {run && <ScanSummary run={run} />}
       {error && <div className="card border-red-200 bg-red-50 text-sm text-red-700">{error}</div>}
@@ -71,7 +75,7 @@ export default function BoardPage() {
           {tab === "new" && !showHidden && run && (run.stats.filtered || run.stats.low_score)
             ? "חלק מהמשרות הוסתרו (סוננו או קיבלו ציון נמוך). סמני 'להציג גם משרות שסוננו' כדי לראות אותן."
             : tab === "new" && (!run || !run.stats.sources)
-              ? <>עדיין אין מקורות לסריקה. <Link className="text-blue-700 underline" href="/preferences">מוסיפים מקור בעמוד העדפות ומקורות</Link> ולוחצים על 'סריקה עכשיו'.</>
+              ? <>עדיין אין מקורות לסריקה. לוחצים על 'סריקה עכשיו' והמערכת תמצא מקורות לבד (אם הגילוי האוטומטי פעיל ב<Link className="text-blue-700 underline" href="/preferences">העדפות ומקורות</Link>), או מוסיפים מקור ידנית.</>
               : null}
         </div>
       )}
@@ -89,6 +93,7 @@ function ScanSummary({ run }: { run: ScanRun }) {
       {!run.finished_at && " (רצה כרגע)"} · {s.sources ?? 0} מקורות, {s.fetched ?? 0} משרות נמשכו: {s.new ?? 0} חדשות,{" "}
       {s.duplicates ?? 0} כבר קיימות, {s.filtered ?? 0} סוננו
       {s.low_score !== undefined && <>, {s.low_score} עם ציון נמוך, {s.visible ?? 0} מוצגות</>}
+      {s.discovery && <DiscoveryLine d={s.discovery} />}
       {(s.per_source?.length ?? 0) > 0 && (
         <button className="ms-2 text-blue-700 underline" onClick={() => setOpen(!open)}>{open ? "הסתרת פירוט" : "פירוט לפי מקור"}</button>
       )}
@@ -104,6 +109,18 @@ function ScanSummary({ run }: { run: ScanRun }) {
       {run.errors.length > 0 && <div className="mt-1 text-red-600">{run.errors.join(" · ")}</div>}
     </div>
   );
+}
+
+function DiscoveryLine({ d }: { d: NonNullable<ScanRun["stats"]["discovery"]> }) {
+  const parts: string[] = [];
+  if (d.catalog) parts.push(`קטלוג: נבדקו ${d.catalog.probed} חברות, נוספו ${d.catalog.found} מקורות` +
+    (d.catalog.errors ? `, ${d.catalog.errors} שגיאות רשת` : ""));
+  if (d.web) {
+    if (d.web.ran) parts.push(d.web.error ? "חיפוש ברשת נכשל" : `חיפוש ברשת: נוספו ${d.web.found} מקורות`);
+    else if (d.web.skipped) parts.push(`חיפוש ברשת לא רץ (${d.web.skipped})`);
+  }
+  if (!parts.length) return null;
+  return <div className="text-xs text-slate-500">גילוי מקורות: {parts.join(" · ")}</div>;
 }
 
 function JobRow({ job, onStatus }: { job: BoardJob; onStatus: (s: JobStatus) => void }) {

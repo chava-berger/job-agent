@@ -45,6 +45,10 @@ class ConnectorError(RuntimeError):
     pass
 
 
+class BoardNotFound(ConnectorError):
+    """The board id does not exist (HTTP 404), as opposed to a network or server failure."""
+
+
 Fetch = Callable[[str, dict], Any]  # (url, params) -> parsed JSON
 
 
@@ -55,7 +59,7 @@ def http_get_json(url: str, params: dict) -> Any:
     except httpx.HTTPError as e:
         raise ConnectorError(f"שגיאת רשת: {e.__class__.__name__}") from e
     if r.status_code == 404:
-        raise ConnectorError("לוח המשרות לא נמצא (404). בדקו את המזהה.")
+        raise BoardNotFound("לוח המשרות לא נמצא (404). בדקו את המזהה.")
     if r.status_code in (401, 403):
         raise ConnectorError(f"אין הרשאה ({r.status_code}). בדקו את הטוקן.")
     if r.status_code >= 400:

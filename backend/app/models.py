@@ -127,6 +127,7 @@ class JobSource(Base):
     identifier: Mapped[str] = mapped_column(String(255))  # greenhouse board token / lever slug / comeet company uid
     token: Mapped[str] = mapped_column(String(255), default="")  # comeet careers-api token (public, per company)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    origin: Mapped[str] = mapped_column(String(16), default="manual")  # manual | catalog | web
     last_scan_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -194,3 +195,16 @@ class AnswerBank(Base):
     question: Mapped[str] = mapped_column(Text)
     answer: Mapped[str] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class DiscoveryProbe(Base):
+    """Remembers what automatic discovery already checked, so it does not re-probe or re-add removed boards."""
+
+    __tablename__ = "discovery_probe"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(String(255), unique=True)  # "catalog:<company>" or "<kind>:<identifier>"
+    status: Mapped[str] = mapped_column(String(16))  # found | not_found | removed | error
+    kind: Mapped[str] = mapped_column(String(16), default="")
+    identifier: Mapped[str] = mapped_column(String(255), default="")
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

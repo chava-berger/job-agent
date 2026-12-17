@@ -5,6 +5,7 @@ os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ["ANTHROPIC_API_KEY"] = ""
 os.environ["GEMINI_API_KEY"] = ""
 os.environ["SCHEDULER_ENABLED"] = "false"
+os.environ["DISCOVERY_ENABLED"] = "false"  # tests opt in explicitly
 
 import pytest
 from docx import Document as DocxDocument

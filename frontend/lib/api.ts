@@ -85,9 +85,11 @@ export interface SearchPreferences {
   exclude_keywords: string[]; min_score: number; daily_application_limit: number; applications_paused: boolean;
   auto_documents_min_score: number | null;
   auto_documents_tone: Tone; digest_enabled: boolean;
+  discover_catalog: boolean; discover_web: boolean;
 }
 export interface SourceIn { kind: SourceKind; name: string; identifier: string; token: string; enabled: boolean }
-export interface SourceOut extends SourceIn { id: number; last_scan_at: string | null; last_error: string }
+export type SourceOrigin = "manual" | "catalog" | "web";
+export interface SourceOut extends SourceIn { id: number; origin: SourceOrigin; last_scan_at: string | null; last_error: string }
 export interface BoardJob {
   id: number; title: string; company: string; url: string; location: string; work_mode: string;
   employment_type: string; source: string; posted_at: string | null; created_at: string; status: JobStatus;
@@ -97,6 +99,11 @@ export interface ScanSourceDetail { name: string; kind: string; fetched: number;
 export interface ScanStats {
   sources?: number; fetched?: number; new?: number; duplicates?: number; filtered?: number; scored?: number;
   ai_scored?: number; documents?: number; visible?: number; low_score?: number; per_source?: ScanSourceDetail[];
+  discovery?: {
+    catalog?: { probed: number; found: number; errors?: number };
+    web?: { ran: boolean; urls: number; found: number; error: string; skipped?: string };
+    error?: string;
+  };
 }
 export interface ScanRun { id: number; trigger: string; started_at: string; finished_at: string | null; stats: ScanStats; errors: string[] }
 export interface NotificationOut { id: number; kind: string; title: string; body: string; channels: string[]; errors: string[]; created_at: string }
@@ -109,7 +116,7 @@ export const searchApi = {
   updateSource: (id: number, s: SourceIn) => request<SourceOut>(`/api/sources/${id}`, json("PUT", s)),
   deleteSource: (id: number) => request<void>(`/api/sources/${id}`, { method: "DELETE" }),
   testSource: (id: number) => request<{ count: number; sample: string[] }>(`/api/sources/${id}/test`, { method: "POST" }),
-  startScan: () => request<{ status: string }>("/api/scan", { method: "POST" }),
+  startScan: (discoverNow = false) => request<{ status: string }>(`/api/scan?discover_now=${discoverNow}`, { method: "POST" }),
   scanRuns: () => request<ScanRun[]>("/api/scan/runs"),
   board: (status: JobStatus | "all", showHidden: boolean) => request<BoardJob[]>(`/api/board?status=${status}&show_hidden=${showHidden}`),
   setStatus: (jobId: number, status: JobStatus) => request<JobOut>(`/api/jobs/${jobId}/status`, json("PATCH", { status })),

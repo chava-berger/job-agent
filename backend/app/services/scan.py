@@ -15,6 +15,7 @@ from app.models import Job, JobSource, Preferences, Profile, ScanRun
 from app.schemas import ProfileData, SearchPreferences
 from app.services import connectors
 from app.services.connectors import CONNECTORS, ConnectorError, Fetch, RawJob
+from app.services.discovery import run_discovery
 from app.services.documents import create_cover_letter, create_resume
 from app.services.search import hard_filter, score_heuristic, score_with_ai
 from app.services.textutil import detect_language, normalize
@@ -40,7 +41,8 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def run_scan(db: Session, llm: LLM | None, trigger: str = "manual", get: Fetch | None = None) -> ScanRun:
+def run_scan(db: Session, llm: LLM | None, trigger: str = "manual", get: Fetch | None = None,
+             force_web_discovery: bool = False, discovery_kw: dict | None = None) -> ScanRun:
     if not _scan_lock.acquire(blocking=False):
         raise ScanInProgress("סריקה כבר רצה כרגע")
     try:
@@ -48,7 +50,8 @@ def run_scan(db: Session, llm: LLM | None, trigger: str = "manual", get: Fetch |
         db.add(run)
         db.commit()
         try:
-            return _run(db, run, llm, get or connectors.http_get_json)
+            return _run(db, run, llm, get or connectors.http_get_json,
+                        {"force": force_web_discovery, **(discovery_kw or {})})
         except Exception as e:  # noqa: BLE001 - never leave a run "in progress" forever
             log.exception("scan %s crashed", run.id)
             db.rollback()
@@ -60,17 +63,35 @@ def run_scan(db: Session, llm: LLM | None, trigger: str = "manual", get: Fetch |
         _scan_lock.release()
 
 
-def _run(db: Session, run: ScanRun, llm: LLM | None, get: Fetch) -> ScanRun:
+def _run(db: Session, run: ScanRun, llm: LLM | None, get: Fetch, discovery_kw: dict) -> ScanRun:
     settings = get_settings()
-    stats: dict = {"sources": 0, "fetched": 0, "new": 0, "duplicates": 0, "filtered": 0, "scored": 0,
+    prefs = load_preferences(db)
+    p = db.get(Profile, 1)
+    profile = ProfileData.model_validate(p.data) if p else None
+    try:
+        discovery = run_discovery(db, prefs, profile.headline if profile else "", get, **discovery_kw)
+    except Exception as e:  # noqa: BLE001 - discovery problems must not block scanning known sources
+        log.exception("discovery failed")
+        db.rollback()
+        discovery = {"error": f"{e.__class__.__name__}: {e}"}
+    stats: dict = {"discovery": discovery, "sources": 0, "fetched": 0, "new": 0, "duplicates": 0, "filtered": 0, "scored": 0,
                    "ai_scored": 0, "documents": 0, "visible": 0, "low_score": 0, "per_source": []}
     errors: list[str] = []
+    web = discovery.get("web") or {}
+    if web.get("error"):
+        errors.append(f"חיפוש מקורות ברשת נכשל: {web['error']}")
+    cat = discovery.get("catalog") or {}
+    if cat.get("errors") and not cat.get("found"):
+        errors.append(f"גילוי מהקטלוג: {cat['errors']} בדיקות נכשלו בשגיאת רשת מול Greenhouse/Lever. "
+                      "בדקו חיבור לאינטרנט, וננסה שוב בסריקה הבאה.")
+    if discovery.get("error"):
+        errors.append(f"גילוי מקורות נכשל: {discovery['error']}")
     new_jobs: list[tuple[Job, RawJob]] = []
     seen_keys: set[str] = set()
 
     sources = db.scalars(select(JobSource).where(JobSource.enabled.is_(True))).all()
     if not sources:
-        errors.append("אין מקורות פעילים. מוסיפים מקור בעמוד 'העדפות ומקורות'.")
+        errors.append("אין מקורות פעילים. הפעילו גילוי אוטומטי או הוסיפו מקור בעמוד 'העדפות ומקורות'.")
     for src in sources:
         stats["sources"] += 1
         detail = {"name": src.name, "kind": src.kind, "fetched": 0, "new": 0, "duplicates": 0, "error": ""}
@@ -118,10 +139,6 @@ def _run(db: Session, run: ScanRun, llm: LLM | None, get: Fetch) -> ScanRun:
             detail["new"] += 1
         db.commit()
     stats["new"] = len(new_jobs)
-
-    prefs = load_preferences(db)
-    p = db.get(Profile, 1)
-    profile = ProfileData.model_validate(p.data) if p else None
 
     passed: list[Job] = []
     for job, raw in new_jobs:

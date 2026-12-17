@@ -10,6 +10,7 @@ from app.models import Document, Job, JobSource, Notification, Preferences, Scan
 from app.schemas import BoardJob, NotificationOut, ScanRunOut, SearchPreferences, SourceIn, SourceOut
 from app.services import connectors
 from app.services.connectors import CONNECTORS, ConnectorError, normalize_identifier
+from app.services.discovery import mark_removed
 from app.services.notify import send_daily_digest
 from app.services.scan import ScanInProgress, _scan_lock, load_preferences, run_scan
 
@@ -37,7 +38,7 @@ def put_preferences(body: SearchPreferences, db: Session = Depends(get_db)):
 
 def _source_out(s: JobSource) -> SourceOut:
     return SourceOut(id=s.id, kind=s.kind, name=s.name, identifier=s.identifier, token=s.token, enabled=s.enabled,
-                     last_scan_at=s.last_scan_at, last_error=s.last_error or "")
+                     origin=s.origin or "manual", last_scan_at=s.last_scan_at, last_error=s.last_error or "")
 
 
 def _get_source(db: Session, source_id: int) -> JobSource:
@@ -73,7 +74,9 @@ def update_source(source_id: int, body: SourceIn, db: Session = Depends(get_db))
 
 @router.delete("/sources/{source_id}", status_code=204)
 def delete_source(source_id: int, db: Session = Depends(get_db)):
-    db.delete(_get_source(db, source_id))
+    src = _get_source(db, source_id)
+    mark_removed(db, src)  # so automatic discovery does not add it back
+    db.delete(src)
     db.commit()
     return Response(status_code=204)
 
@@ -98,19 +101,20 @@ def _run_out(r: ScanRun) -> ScanRunOut:
                       stats=r.stats or {}, errors=r.errors or [])
 
 
-def _background_scan() -> None:
+def _background_scan(discover_now: bool = False) -> None:
     with SessionLocal() as db:
         try:
-            run_scan(db, build_llm(db), trigger="manual")
+            run_scan(db, build_llm(db), trigger="manual", force_web_discovery=discover_now)
         except ScanInProgress:
             pass
 
 
 @router.post("/scan", status_code=202)
-def start_scan(background: BackgroundTasks):
+def start_scan(background: BackgroundTasks, discover_now: bool = False):
+    """discover_now: run the web search for new boards even if it ran in the last DISCOVERY_WEB_MIN_HOURS."""
     if _scan_lock.locked():
         raise HTTPException(409, "סריקה כבר רצה כרגע")
-    background.add_task(_background_scan)
+    background.add_task(_background_scan, discover_now)
     return {"status": "started"}
 
 
