@@ -145,6 +145,8 @@ class SearchPreferences(BaseModel):
     min_score: int | None = Field(default=50, ge=0, le=100, description="Jobs below this score are hidden by default")
     daily_application_limit: int | None = Field(default=10, ge=0, le=100)
     applications_paused: bool = False
+    auto_apply: bool = False  # submit found jobs without per-application approval (still limited/pausable)
+    auto_apply_min_score: int | None = Field(default=None, ge=0, le=100)  # None = every job that passed the filters
     auto_documents_min_score: int | None = Field(default=None, ge=0, le=100,
                                                  description="Prepare resume + letter automatically above this score")
     auto_documents_tone: Tone = "professional"
@@ -152,7 +154,7 @@ class SearchPreferences(BaseModel):
     discover_catalog: bool = True  # find boards of known companies automatically
     discover_web: bool = True  # Gemini + Google Search for boards matching the roles
 
-    @field_validator("min_salary", "auto_documents_min_score", mode="before")
+    @field_validator("min_salary", "auto_documents_min_score", "auto_apply_min_score", mode="before")
     @classmethod
     def _optional_int(cls, v):
         """Number inputs can send "", null or a decimal: treat empty as unset and round decimals."""
@@ -305,3 +307,4 @@ class QueueSummary(BaseModel):
     daily_limit: int
     sent_today: int
     mode: str
+    auto_apply: bool = False

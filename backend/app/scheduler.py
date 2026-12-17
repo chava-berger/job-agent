@@ -12,7 +12,7 @@ from apscheduler.triggers.cron import CronTrigger
 from app.config import get_settings
 from app.db import SessionLocal
 from app.llm import build_llm
-from app.services.applications import process_approved
+from app.services.applications import after_scan, auto_apply, process_approved
 from app.services.notify import send_daily_digest
 from app.services.scan import ScanInProgress, run_scan
 
@@ -22,7 +22,8 @@ log = logging.getLogger(__name__)
 def scheduled_scan() -> None:
     with SessionLocal() as db:
         try:
-            run_scan(db, build_llm(db), trigger="schedule")
+            llm = build_llm(db)
+            after_scan(db, run_scan(db, llm, trigger="schedule"), llm)
         except ScanInProgress:
             log.info("skipping scheduled scan: one is already running")
         except Exception:
@@ -38,9 +39,13 @@ def scheduled_digest() -> None:
 
 
 def scheduled_submissions() -> None:
-    """Approved applications waiting on the pause or the daily limit go out when they lift."""
+    """Approved applications waiting on the pause or the daily limit go out when they lift.
+
+    With auto-apply on, this also approves the next found jobs as today's capacity frees up.
+    """
     with SessionLocal() as db:
         try:
+            auto_apply(db, build_llm(db))  # fills today's remaining capacity, e.g. after midnight or an unpause
             process_approved(db)
         except Exception:
             log.exception("processing approved applications failed")

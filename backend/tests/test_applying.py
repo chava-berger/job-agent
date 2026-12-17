@@ -214,3 +214,70 @@ def test_pause_and_decline(profile_client, monkeypatch, tmp_path):
     a = client.post(f"/api/applications/{app['id']}/decline").json()
     assert a["status"] == "declined"
     assert job_id in [j["id"] for j in client.get("/api/board?status=not_relevant").json()]
+
+
+def _auto_setup(client, monkeypatch, tmp_path, calls, **prefs):
+    from app.config import get_settings
+    from app.services import connectors
+    from tests import fixtures_sources as fx
+    from tests.test_search import PREFS
+    monkeypatch.setattr(get_settings(), "data_dir", str(tmp_path))
+    monkeypatch.setattr(get_settings(), "submit_mode", "live")
+    monkeypatch.setattr(connectors, "http_get_json", fx.fake_get)
+
+    def fake_run(url, source, c, shots_dir, prefix, live, **kw):
+        calls.append(url)
+        if "greenhouse" in url:  # a form with an unanswered required question
+            return browser.FillResult(status="needs_input", missing=["Visa?"])
+        return browser.FillResult(status="sent")
+    monkeypatch.setattr(browser, "run_form", fake_run)
+    client.put("/api/preferences", json={**PREFS, **prefs})
+    client.post("/api/sources", json={"kind": "greenhouse", "identifier": "acme", "name": "Acme"})
+    client.post("/api/sources", json={"kind": "lever", "identifier": "beta", "name": "Beta"})
+
+
+def test_auto_apply_off_by_default(profile_client, monkeypatch, tmp_path):
+    calls = []
+    _auto_setup(profile_client, monkeypatch, tmp_path, calls)
+    profile_client.post("/api/scan")
+    assert calls == [] and profile_client.get("/api/applications").json() == []
+    assert "auto_apply" not in profile_client.get("/api/scan/runs").json()[0]["stats"]
+
+
+def test_auto_apply_submits_found_jobs_within_limit(profile_client, monkeypatch, tmp_path):
+    from app.db import SessionLocal
+    from app.services import applications as svc
+    c = profile_client
+    calls = []
+    _auto_setup(c, monkeypatch, tmp_path, calls, auto_apply=True, daily_application_limit=1)
+    c.post("/api/scan")
+    run = c.get("/api/scan/runs").json()[0]
+    passed = run["stats"]["new"] - run["stats"]["filtered"]
+    assert passed == 2  # the two filtered jobs are never applied to
+    assert run["stats"]["auto_apply"] == {"approved": 1, "remaining": 1, "error": ""}
+    apps = list({a["id"]: a for a in c.get("/api/applications?view=tracking").json()
+                 + c.get("/api/applications").json()}.values())
+    assert len(apps) == 1 and len(calls) == 1 and apps[0]["status"] == "sent"
+    assert apps[0]["history"][1]["note"].startswith("אושר אוטומטית")
+
+    with SessionLocal() as db:  # limit reached: nothing more today
+        assert svc.auto_apply(db, None)["approved"] == 0
+    prefs = c.get("/api/preferences").json()
+    c.put("/api/preferences", json={**prefs, "applications_paused": True, "daily_application_limit": 5})
+    with SessionLocal() as db:  # paused: nothing
+        assert svc.auto_apply(db, None)["approved"] == 0
+    c.put("/api/preferences", json={**prefs, "daily_application_limit": 5})
+    with SessionLocal() as db:
+        assert svc.auto_apply(db, None) == {"approved": 1, "remaining": 0, "error": ""}
+        svc.process_approved(db)
+    apps = {a["id"]: a for a in c.get("/api/applications?view=tracking").json() + c.get("/api/applications").json()}
+    assert sorted(a["status"] for a in apps.values()) == ["needs_input", "sent"]  # the form question waits for the user
+
+
+def test_auto_apply_min_score(profile_client, monkeypatch, tmp_path):
+    calls = []
+    _auto_setup(profile_client, monkeypatch, tmp_path, calls, auto_apply=True, auto_apply_min_score=101 - 1)
+    profile_client.post("/api/scan")
+    res = profile_client.get("/api/scan/runs").json()[0]["stats"]["auto_apply"]
+    board = profile_client.get("/api/board?status=all").json()
+    assert res["approved"] == sum(1 for j in board if (j["score"] or 0) >= 100)

@@ -1,7 +1,9 @@
-"""Application lifecycle: queue -> user approval -> submission (Playwright) -> tracking.
+"""Application lifecycle: queue -> approval -> submission (Playwright) -> tracking.
 
-Nothing is ever submitted without an explicit approval of that specific application. The daily limit
-and the global pause are checked again right before each submission.
+By default nothing is submitted without an explicit approval of that specific application. With the
+opt-in `auto_apply` preference, found jobs are queued and approved automatically (`auto_apply`). Either
+way the daily limit, the global pause and SUBMIT_MODE are checked again right before each submission,
+and forms with unanswered required questions or a CAPTCHA stop as needs_input / manual for the user.
 """
 
 from __future__ import annotations
@@ -119,6 +121,66 @@ def decline(db: Session, app: Application) -> Application:
     app.job.status = "not_relevant"
     db.commit()
     return app
+
+
+def auto_apply(db: Session, llm: LLM | None) -> dict:
+    """Queue and approve found jobs when auto-apply is on.
+
+    Eligible: jobs from scans that passed the hard filters, not marked "not relevant", never queued before,
+    and (optionally) with score >= auto_apply_min_score. Best scores first. Only as many as today's
+    remaining capacity are prepared, so documents aren't generated for jobs that can't be sent yet;
+    the rest are picked up on later runs.
+    """
+    prefs = load_preferences(db)
+    stats = {"approved": 0, "remaining": 0, "error": ""}
+    if not prefs.auto_apply or prefs.applications_paused:
+        return stats
+    if db.get(Profile, 1) is None:
+        stats["error"] = "אין פרופיל"
+        return stats
+    queued = select(Application.job_id)
+    q = select(Job).where(Job.source != "manual", func.coalesce(Job.filtered_out, "") == "", Job.status != "not_relevant",
+                          Job.id.not_in(queued))
+    jobs = [j for j in db.scalars(q).all()
+            if prefs.auto_apply_min_score is None or (j.score or 0) >= prefs.auto_apply_min_score]
+    jobs.sort(key=lambda j: (-(j.score or 0), j.id))
+    waiting = db.scalar(select(func.count()).select_from(Application)
+                        .where(Application.status.in_(("approved", "submitting")))) or 0
+    capacity = max(0, prefs.daily_application_limit - sent_today(db) - waiting)
+    for job in jobs[:capacity]:
+        try:
+            app = enqueue(db, job, llm)
+        except Exception as e:  # noqa: BLE001 - LLM/profile problems: stop, retry on the next run
+            log.warning("auto-apply: preparing %s failed: %s", job.id, e)
+            stats["error"] = f"הכנת מסמכים ל-{job.title} נכשלה: {e}"
+            db.rollback()
+            break
+        if app.status != "pending":
+            continue
+        app.approved_at = _now()
+        log_event(app, "approved", "אושר אוטומטית (הגשה אוטומטית)")
+        db.commit()
+        stats["approved"] += 1
+    stats["remaining"] = max(0, len(jobs) - stats["approved"])
+    log.info("auto-apply: %s", stats)
+    return stats
+
+
+def after_scan(db: Session, run, llm: LLM | None) -> None:
+    """Auto-apply step that follows every scan (manual or scheduled); submission happens right after."""
+    try:
+        res = auto_apply(db, llm)
+    except Exception as e:  # noqa: BLE001 - never fail the scan because of this step
+        log.exception("auto-apply failed")
+        db.rollback()
+        res = {"approved": 0, "remaining": 0, "error": f"{e.__class__.__name__}: {e}"}
+    if load_preferences(db).auto_apply:
+        run.stats = {**(run.stats or {}), "auto_apply": res}
+        if res["error"]:
+            run.errors = [*(run.errors or []), f"הגשה אוטומטית: {res['error']}"]
+        db.commit()
+    if res["approved"]:
+        process_approved(db)
 
 
 # ------------------------------------------------------------------ submission
