@@ -171,6 +171,7 @@ class Application(Base):
     resume_doc_id: Mapped[int | None] = mapped_column(ForeignKey("document.id", ondelete="SET NULL"), nullable=True)
     letter_doc_id: Mapped[int | None] = mapped_column(ForeignKey("document.id", ondelete="SET NULL"), nullable=True)
     answers: Mapped[dict] = mapped_column(JSON, default=dict)  # question label -> answer, for this application
+    ai_answers: Mapped[dict] = mapped_column(JSON, default=dict)  # open question label -> {answer, warnings}
     missing: Mapped[list] = mapped_column(JSON, default=list)  # questions the form asked that we couldn't answer
     filled: Mapped[list] = mapped_column(JSON, default=list)  # [{label, value, source}] what was put in the form
     screenshots: Mapped[list] = mapped_column(JSON, default=list)  # file names under data/screenshots

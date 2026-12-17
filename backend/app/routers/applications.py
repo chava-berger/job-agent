@@ -24,6 +24,7 @@ def _out(a: Application) -> ApplicationOut:
     return ApplicationOut(id=a.id, job_id=j.id, job_title=j.title, company=j.company, job_url=j.url, source=j.source,
                           score=j.score, pros=j.pros or [], cons=j.cons or [], status=a.status,
                           resume_doc_id=a.resume_doc_id, letter_doc_id=a.letter_doc_id, answers=a.answers or {},
+                          ai_answers=a.ai_answers or {},
                           missing=a.missing or [], filled=a.filled or [], screenshots=a.screenshots or [],
                           mode=a.mode or "", error=a.error or "", history=a.history or [],
                           approved_at=a.approved_at, submitted_at=a.submitted_at, created_at=a.created_at)
