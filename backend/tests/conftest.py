@@ -13,7 +13,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
+from app import background
 from app import db as db_module
+
+background.INLINE = True  # scans and submissions run synchronously in tests
 from app.deps import get_llm
 from app.main import app
 

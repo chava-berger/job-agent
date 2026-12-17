@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
+from app.background import recover_interrupted
 from app.db import init_db
 from app.llm import LLMError
 from app.routers import applications, documents, jobs, profile, search
@@ -19,6 +20,7 @@ logging.basicConfig(level=logging.INFO)
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    recover_interrupted()
     scheduler = start_scheduler()
     yield
     if scheduler is not None:
