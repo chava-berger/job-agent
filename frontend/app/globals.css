@@ -1,0 +1,11 @@
+@import "tailwindcss";
+
+body { font-family: "Rubik", "Assistant", "Arial", sans-serif; background: #f6f7fb; color: #1d2430; }
+
+@utility card { @apply bg-white rounded-xl border border-slate-200 p-5 shadow-sm; }
+@utility btn-base { @apply inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition disabled:opacity-50 disabled:cursor-not-allowed; }
+@utility btn-primary { @apply btn-base bg-[#3c5a85] text-white hover:bg-[#2f486b]; }
+@utility btn-ghost { @apply btn-base border border-slate-300 bg-white hover:bg-slate-50; }
+@utility input { @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-[#3c5a85] focus:outline-none; }
+@utility label { @apply block text-xs font-medium text-slate-600 mb-1; }
+@utility chip { @apply inline-block rounded-full px-2.5 py-0.5 text-xs; }
