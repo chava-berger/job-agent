@@ -116,3 +116,30 @@ def test_network_errors_are_not_cached(profile_client, enabled, monkeypatch):
     assert any("שגיאת רשת" in e for e in profile_client.get("/api/scan/runs").json()[0]["errors"])
     profile_client.post("/api/scan")  # probed again, not cached as "not found"
     assert profile_client.get("/api/scan/runs").json()[0]["stats"]["discovery"]["catalog"]["probed"] == 3
+
+
+def test_catalog_skips_boards_without_israel_jobs(profile_client, enabled, monkeypatch):
+    foreign = {"jobs": [{"id": 1, "title": "Engineer", "location": {"name": "Austin, TX"}}]}
+
+    def get(url, params):
+        if "boards/acme/" in url:
+            return foreign  # same slug, unrelated company abroad
+        if url.endswith("/postings/beta"):
+            return fx.LEVER  # Haifa / Remote
+        raise BoardNotFound("404")
+    monkeypatch.setattr(connectors, "http_get_json", get)
+    profile_client.put("/api/preferences", json={**PREFS, "discover_web": False})
+    profile_client.post("/api/scan")
+    assert {s["name"] for s in profile_client.get("/api/sources").json()} == {"Beta Labs"}
+
+
+def test_legacy_url_identifier_is_not_duplicated(profile_client, enabled):
+    profile_client.post("/api/sources", json={"kind": "greenhouse", "name": "Acme", "identifier": "acme"})
+    from app.db import SessionLocal
+    from app.models import JobSource
+    with SessionLocal() as db:  # simulate a source saved before identifiers were normalized
+        db.query(JobSource).update({"identifier": "https://boards.greenhouse.io/acme"})
+        db.commit()
+    profile_client.put("/api/preferences", json={**PREFS, "discover_web": False})
+    profile_client.post("/api/scan")
+    assert [s["name"] for s in profile_client.get("/api/sources").json()].count("Acme") == 1

@@ -29,7 +29,10 @@ export default function QueuePage() {
   return (
     <div className="space-y-5">
       <h1 className="text-2xl font-bold">תור אישור</h1>
-      <p className="text-sm text-slate-600">שום בקשה לא נשלחת בלי אישור שלכם. אחרי אישור, המערכת ממלאת את הטופס באתר המשרה ושומרת צילום מסך.</p>
+      <p className="text-sm text-slate-600">
+        בקשה נשלחת אחרי אישור שלך, או לבד כשהגשה אוטומטית פעילה בהעדפות. בכל הגשה המערכת ממלאת את הטופס באתר המשרה ושומרת צילום מסך.
+        כאן מחכות בקשות לאישור ובקשות שנעצרו בגלל שאלה בלי תשובה או CAPTCHA.
+      </p>
       <QueueBanner refreshKey={tick} />
       {error && <div className="card border-red-200 bg-red-50 text-sm text-red-700">{error}</div>}
       {apps?.length === 0 && <div className="card text-sm text-slate-600">התור ריק. מוסיפים משרות מלוח המשרות בכפתור &quot;להגשה&quot;.</div>}
