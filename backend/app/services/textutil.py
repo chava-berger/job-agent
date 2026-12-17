@@ -30,7 +30,7 @@ def _variants(term: str) -> set[str]:
     if t and t[0] in HEB_PREFIXES and len(t) > 3 and HEB_RE.match(t[0]):
         out.add(t[1:])
     # simple English plural
-    if re.fullmatch(r"[a-z][a-z\-]+s", t) and len(t) > 4:
+    if re.fullmatch(r"[a-z][a-z\-]+s", t) and len(t) > 3:
         out.add(t[:-1])
     return out
 

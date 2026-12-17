@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -33,8 +33,28 @@ class Job(Base):
     url: Mapped[str] = mapped_column(String(1024), default="")
     description: Mapped[str] = mapped_column(Text)
     language: Mapped[str] = mapped_column(String(2), default="he")
-    source: Mapped[str] = mapped_column(String(32), default="manual")  # phase 2: comeet/greenhouse/lever
+    source: Mapped[str] = mapped_column(String(32), default="manual")  # manual | comeet | greenhouse | lever
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    # --- phase 2: scanned jobs ---
+    source_id: Mapped[int | None] = mapped_column(ForeignKey("job_source.id", ondelete="SET NULL"), nullable=True)
+    external_id: Mapped[str] = mapped_column(String(128), default="")
+    dedupe_key: Mapped[str | None] = mapped_column(String(512), nullable=True, unique=True, index=True)
+    location: Mapped[str] = mapped_column(String(255), default="")
+    work_mode: Mapped[str] = mapped_column(String(16), default="")  # remote | hybrid | onsite | ""
+    employment_type: Mapped[str] = mapped_column(String(32), default="")  # full_time | part_time | contract | ...
+    seniority: Mapped[str] = mapped_column(String(32), default="")
+    department: Mapped[str] = mapped_column(String(255), default="")
+    salary_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    salary_max: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="new")  # new | interested | not_relevant
+    filtered_out: Mapped[str] = mapped_column(String(255), default="")  # reason a hard filter removed it
+    score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pros: Mapped[list] = mapped_column(JSON, default=list)
+    cons: Mapped[list] = mapped_column(JSON, default=list)
+    score_method: Mapped[str] = mapped_column(String(16), default="")
 
     match_reports: Mapped[list["MatchReport"]] = relationship(back_populates="job", cascade="all, delete-orphan")
     documents: Mapped[list["Document"]] = relationship(back_populates="job", cascade="all, delete-orphan")
@@ -83,4 +103,55 @@ class LLMUsage(Base):
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Preferences(Base):
+    """Search preferences (single row, id=1)."""
+
+    __tablename__ = "preferences"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class JobSource(Base):
+    """A company careers board to scan: Comeet, Greenhouse or Lever."""
+
+    __tablename__ = "job_source"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))  # comeet | greenhouse | lever
+    name: Mapped[str] = mapped_column(String(255))  # company display name
+    identifier: Mapped[str] = mapped_column(String(255))  # greenhouse board token / lever slug / comeet company uid
+    token: Mapped[str] = mapped_column(String(255), default="")  # comeet careers-api token (public, per company)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_scan_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ScanRun(Base):
+    __tablename__ = "scan_run"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    trigger: Mapped[str] = mapped_column(String(16))  # schedule | manual
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    stats: Mapped[dict] = mapped_column(JSON, default=dict)
+    errors: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class Notification(Base):
+    """Daily digests and other messages; shown in the UI and optionally sent by email / Telegram."""
+
+    __tablename__ = "notification"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32))  # daily_digest
+    title: Mapped[str] = mapped_column(String(255))
+    body: Mapped[str] = mapped_column(Text)
+    channels: Mapped[list] = mapped_column(JSON, default=list)  # where it was delivered
+    errors: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

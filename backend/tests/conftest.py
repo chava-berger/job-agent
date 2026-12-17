@@ -4,6 +4,7 @@ import os
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ["ANTHROPIC_API_KEY"] = ""
 os.environ["GEMINI_API_KEY"] = ""
+os.environ["SCHEDULER_ENABLED"] = "false"
 
 import pytest
 from docx import Document as DocxDocument

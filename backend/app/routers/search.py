@@ -1,0 +1,149 @@
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db import SessionLocal, get_db
+from app.llm import build_llm
+from app.models import Document, Job, JobSource, Notification, Preferences, ScanRun
+from app.schemas import BoardJob, NotificationOut, ScanRunOut, SearchPreferences, SourceIn, SourceOut
+from app.services import connectors
+from app.services.connectors import CONNECTORS, ConnectorError
+from app.services.notify import send_daily_digest
+from app.services.scan import ScanInProgress, _scan_lock, load_preferences, run_scan
+
+router = APIRouter(prefix="/api", tags=["search"])
+
+
+# ------------------------------------------------------------------ preferences
+
+@router.get("/preferences", response_model=SearchPreferences)
+def get_preferences(db: Session = Depends(get_db)):
+    return load_preferences(db)
+
+
+@router.put("/preferences", response_model=SearchPreferences)
+def put_preferences(body: SearchPreferences, db: Session = Depends(get_db)):
+    row = db.get(Preferences, 1) or Preferences(id=1)
+    row.data = body.model_dump()
+    db.add(row)
+    db.commit()
+    return body
+
+
+# ------------------------------------------------------------------ sources
+
+def _source_out(s: JobSource) -> SourceOut:
+    return SourceOut(id=s.id, kind=s.kind, name=s.name, identifier=s.identifier, token=s.token, enabled=s.enabled,
+                     last_scan_at=s.last_scan_at, last_error=s.last_error or "")
+
+
+def _get_source(db: Session, source_id: int) -> JobSource:
+    s = db.get(JobSource, source_id)
+    if s is None:
+        raise HTTPException(404, "המקור לא נמצא")
+    return s
+
+
+@router.get("/sources", response_model=list[SourceOut])
+def list_sources(db: Session = Depends(get_db)):
+    return [_source_out(s) for s in db.scalars(select(JobSource).order_by(JobSource.id)).all()]
+
+
+@router.post("/sources", response_model=SourceOut, status_code=201)
+def add_source(body: SourceIn, db: Session = Depends(get_db)):
+    s = JobSource(**{**body.model_dump(), "identifier": body.identifier.strip().strip("/")})
+    db.add(s)
+    db.commit()
+    return _source_out(s)
+
+
+@router.put("/sources/{source_id}", response_model=SourceOut)
+def update_source(source_id: int, body: SourceIn, db: Session = Depends(get_db)):
+    s = _get_source(db, source_id)
+    for k, v in body.model_dump().items():
+        setattr(s, k, v)
+    db.commit()
+    return _source_out(s)
+
+
+@router.delete("/sources/{source_id}", status_code=204)
+def delete_source(source_id: int, db: Session = Depends(get_db)):
+    db.delete(_get_source(db, source_id))
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/sources/{source_id}/test")
+def test_source(source_id: int, db: Session = Depends(get_db)):
+    s = _get_source(db, source_id)
+    try:
+        jobs = CONNECTORS[s.kind].fetch(s.identifier, s.token, s.name, connectors.http_get_json)
+    except ConnectorError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"count": len(jobs), "sample": [j.title for j in jobs[:5]]}
+
+
+# ------------------------------------------------------------------ scans
+
+def _run_out(r: ScanRun) -> ScanRunOut:
+    return ScanRunOut(id=r.id, trigger=r.trigger, started_at=r.started_at, finished_at=r.finished_at,
+                      stats=r.stats or {}, errors=r.errors or [])
+
+
+def _background_scan() -> None:
+    with SessionLocal() as db:
+        try:
+            run_scan(db, build_llm(db), trigger="manual")
+        except ScanInProgress:
+            pass
+
+
+@router.post("/scan", status_code=202)
+def start_scan(background: BackgroundTasks):
+    if _scan_lock.locked():
+        raise HTTPException(409, "סריקה כבר רצה כרגע")
+    background.add_task(_background_scan)
+    return {"status": "started"}
+
+
+@router.get("/scan/runs", response_model=list[ScanRunOut])
+def scan_runs(limit: int = 10, db: Session = Depends(get_db)):
+    runs = db.scalars(select(ScanRun).order_by(ScanRun.id.desc()).limit(min(limit, 50))).all()
+    return [_run_out(r) for r in runs]
+
+
+# ------------------------------------------------------------------ board
+
+@router.get("/board", response_model=list[BoardJob])
+def board(status: str = "new", show_hidden: bool = False, db: Session = Depends(get_db)):
+    prefs = load_preferences(db)
+    q = select(Job).where(Job.source != "manual")
+    if status != "all":
+        q = q.where(Job.status == status)
+    jobs = db.scalars(q).all()
+    if not show_hidden:
+        jobs = [j for j in jobs if not j.filtered_out and (j.score is None or j.score >= prefs.min_score)]
+    jobs.sort(key=lambda j: (j.score is None, -(j.score or 0), -(j.id)))
+    doc_ids: dict[int, list[int]] = {}
+    if jobs:
+        for d in db.scalars(select(Document).where(Document.job_id.in_([j.id for j in jobs]))).all():
+            doc_ids.setdefault(d.job_id, []).append(d.id)
+    return [BoardJob(id=j.id, title=j.title, company=j.company, url=j.url, location=j.location,
+                     work_mode=j.work_mode, employment_type=j.employment_type, source=j.source,
+                     posted_at=j.posted_at, created_at=j.created_at, status=j.status, score=j.score,
+                     pros=j.pros or [], cons=j.cons or [], score_method=j.score_method,
+                     filtered_out=j.filtered_out, document_ids=doc_ids.get(j.id, [])) for j in jobs[:300]]
+
+
+# ------------------------------------------------------------------ digest
+
+@router.post("/digest", response_model=NotificationOut)
+def digest_now(db: Session = Depends(get_db)):
+    n = send_daily_digest(db, force=True)
+    return NotificationOut.model_validate(n, from_attributes=True)
+
+
+@router.get("/notifications", response_model=list[NotificationOut])
+def notifications(db: Session = Depends(get_db)):
+    rows = db.scalars(select(Notification).order_by(Notification.id.desc()).limit(20)).all()
+    return [NotificationOut.model_validate(n, from_attributes=True) for n in rows]

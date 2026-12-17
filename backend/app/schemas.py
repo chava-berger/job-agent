@@ -121,3 +121,86 @@ class DocumentUpdate(BaseModel):
 
 class TranslateRequest(BaseModel):
     target_language: Lang
+
+
+# ------------------------------------------------------------------ phase 2: search
+
+WorkMode = Literal["remote", "hybrid", "onsite"]
+EmploymentType = Literal["full_time", "part_time", "contract", "internship", "temporary"]
+Seniority = Literal["entry", "junior", "mid", "senior", "lead", "manager"]
+SourceKind = Literal["comeet", "greenhouse", "lever"]
+JobStatus = Literal["new", "interested", "not_relevant"]
+
+
+class SearchPreferences(BaseModel):
+    roles: list[str] = Field(default_factory=list, description="Desired job titles / role keywords")
+    locations: list[str] = Field(default_factory=list, description="Accepted cities/regions; empty = anywhere")
+    work_modes: list[WorkMode] = Field(default_factory=list, description="Empty = any")
+    employment_types: list[EmploymentType] = Field(default_factory=list, description="Empty = any")
+    seniority: list[Seniority] = Field(default_factory=list, description="Empty = any")
+    min_salary: int | None = Field(default=None, description="Monthly ILS; only applied when a job states a salary")
+    include_companies: list[str] = Field(default_factory=list, description="If set, only these companies")
+    exclude_companies: list[str] = Field(default_factory=list)
+    exclude_keywords: list[str] = Field(default_factory=list, description="Titles containing these are skipped")
+    min_score: int = Field(default=50, ge=0, le=100, description="Jobs below this score are hidden by default")
+    auto_documents_min_score: int | None = Field(default=None, ge=0, le=100,
+                                                 description="Prepare resume + letter automatically above this score")
+    auto_documents_tone: Tone = "professional"
+    digest_enabled: bool = True
+
+
+class SourceIn(BaseModel):
+    kind: SourceKind
+    name: str = Field(min_length=1)
+    identifier: str = Field(min_length=1)
+    token: str = ""
+    enabled: bool = True
+
+
+class SourceOut(SourceIn):
+    id: int
+    last_scan_at: datetime | None
+    last_error: str
+
+
+class BoardJob(BaseModel):
+    id: int
+    title: str
+    company: str
+    url: str
+    location: str
+    work_mode: str
+    employment_type: str
+    source: str
+    posted_at: datetime | None
+    created_at: datetime
+    status: JobStatus
+    score: int | None
+    pros: list[str]
+    cons: list[str]
+    score_method: str
+    filtered_out: str
+    document_ids: list[int]
+
+
+class JobStatusUpdate(BaseModel):
+    status: JobStatus
+
+
+class ScanRunOut(BaseModel):
+    id: int
+    trigger: str
+    started_at: datetime
+    finished_at: datetime | None
+    stats: dict
+    errors: list
+
+
+class NotificationOut(BaseModel):
+    id: int
+    kind: str
+    title: str
+    body: str
+    channels: list
+    errors: list
+    created_at: datetime

@@ -31,10 +31,20 @@ export default function Home() {
           <div className="text-lg font-semibold">{hasProfile ? "עריכת הפרופיל" : "העלאת קו\"ח"}</div>
           <p className="mt-1 text-sm text-slate-600">הפרופיל הוא מקור האמת היחיד: כל מסמך נבנה רק מהפרטים שבו.</p>
         </Link>
-        <Link href="/tailor" className={`card hover:border-[#3c5a85] ${hasProfile ? "" : "pointer-events-none opacity-50"}`}>
+        <Link href="/preferences" className="card hover:border-[#3c5a85]">
           <div className="text-sm text-slate-500">שלב 2</div>
-          <div className="text-lg font-semibold">הדבקת משרה</div>
-          <p className="mt-1 text-sm text-slate-600">ציון התאמה, מילות מפתח חסרות, קו&quot;ח מותאם ומכתב מקדים להורדה.</p>
+          <div className="text-lg font-semibold">העדפות ומקורות</div>
+          <p className="mt-1 text-sm text-slate-600">איזה תפקידים, איפה, ומאילו חברות לסרוק (Comeet, Greenhouse, Lever).</p>
+        </Link>
+        <Link href="/board" className={`card hover:border-[#3c5a85] ${hasProfile ? "" : "pointer-events-none opacity-50"}`}>
+          <div className="text-sm text-slate-500">שלב 3</div>
+          <div className="text-lg font-semibold">לוח משרות</div>
+          <p className="mt-1 text-sm text-slate-600">משרות חדשות ממוינות לפי ציון, עם סיבות בעד ונגד ומסמכים מוכנים.</p>
+        </Link>
+        <Link href="/tailor" className={`card hover:border-[#3c5a85] ${hasProfile ? "" : "pointer-events-none opacity-50"}`}>
+          <div className="text-sm text-slate-500">בכל זמן</div>
+          <div className="text-lg font-semibold">התאמה ידנית למשרה</div>
+          <p className="mt-1 text-sm text-slate-600">מדביקים תיאור משרה ומקבלים ציון, קו&quot;ח מותאם ומכתב מקדים.</p>
         </Link>
       </div>
     </div>

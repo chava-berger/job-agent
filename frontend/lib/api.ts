@@ -22,7 +22,7 @@ export interface DocumentOut {
 }
 export interface Health { status: string; ai: boolean; provider: "anthropic" | "gemini" | null; models: { writing: string; scoring: string } }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   if (!res.ok) {
     let detail = `שגיאה ${res.status}`;
@@ -70,3 +70,61 @@ export const emptyProfile = (): ProfileData => ({
   contact: { full_name: "", email: "", phone: "", location: "", links: [] },
   headline: "", summary: "", experience: [], education: [], skills: [], languages: [],
 });
+
+// ------------------------------------------------------------------ phase 2: search
+
+export type WorkMode = "remote" | "hybrid" | "onsite";
+export type EmploymentType = "full_time" | "part_time" | "contract" | "internship" | "temporary";
+export type Seniority = "entry" | "junior" | "mid" | "senior" | "lead" | "manager";
+export type SourceKind = "comeet" | "greenhouse" | "lever";
+export type JobStatus = "new" | "interested" | "not_relevant";
+
+export interface SearchPreferences {
+  roles: string[]; locations: string[]; work_modes: WorkMode[]; employment_types: EmploymentType[];
+  seniority: Seniority[]; min_salary: number | null; include_companies: string[]; exclude_companies: string[];
+  exclude_keywords: string[]; min_score: number; auto_documents_min_score: number | null;
+  auto_documents_tone: Tone; digest_enabled: boolean;
+}
+export interface SourceIn { kind: SourceKind; name: string; identifier: string; token: string; enabled: boolean }
+export interface SourceOut extends SourceIn { id: number; last_scan_at: string | null; last_error: string }
+export interface BoardJob {
+  id: number; title: string; company: string; url: string; location: string; work_mode: string;
+  employment_type: string; source: string; posted_at: string | null; created_at: string; status: JobStatus;
+  score: number | null; pros: string[]; cons: string[]; score_method: string; filtered_out: string; document_ids: number[];
+}
+export interface ScanRun { id: number; trigger: string; started_at: string; finished_at: string | null; stats: Record<string, number>; errors: string[] }
+export interface NotificationOut { id: number; kind: string; title: string; body: string; channels: string[]; errors: string[]; created_at: string }
+
+export const searchApi = {
+  getPreferences: () => request<SearchPreferences>("/api/preferences"),
+  savePreferences: (p: SearchPreferences) => request<SearchPreferences>("/api/preferences", json("PUT", p)),
+  listSources: () => request<SourceOut[]>("/api/sources"),
+  addSource: (s: SourceIn) => request<SourceOut>("/api/sources", json("POST", s)),
+  updateSource: (id: number, s: SourceIn) => request<SourceOut>(`/api/sources/${id}`, json("PUT", s)),
+  deleteSource: (id: number) => request<void>(`/api/sources/${id}`, { method: "DELETE" }),
+  testSource: (id: number) => request<{ count: number; sample: string[] }>(`/api/sources/${id}/test`, { method: "POST" }),
+  startScan: () => request<{ status: string }>("/api/scan", { method: "POST" }),
+  scanRuns: () => request<ScanRun[]>("/api/scan/runs"),
+  board: (status: JobStatus | "all", showHidden: boolean) => request<BoardJob[]>(`/api/board?status=${status}&show_hidden=${showHidden}`),
+  setStatus: (jobId: number, status: JobStatus) => request<JobOut>(`/api/jobs/${jobId}/status`, json("PATCH", { status })),
+  sendDigest: () => request<NotificationOut>("/api/digest", { method: "POST" }),
+  notifications: () => request<NotificationOut[]>("/api/notifications"),
+  getDocument: (id: number) => request<DocumentOut>(`/api/documents/${id}`),
+};
+
+export const WORK_MODES: { value: WorkMode; label: string }[] = [
+  { value: "remote", label: "מהבית" }, { value: "hybrid", label: "היברידי" }, { value: "onsite", label: "מהמשרד" },
+];
+export const EMPLOYMENT_TYPES: { value: EmploymentType; label: string }[] = [
+  { value: "full_time", label: "משרה מלאה" }, { value: "part_time", label: "משרה חלקית" },
+  { value: "contract", label: "פרילנס/חוזה" }, { value: "internship", label: "סטודנט/התמחות" }, { value: "temporary", label: "זמנית" },
+];
+export const SENIORITY: { value: Seniority; label: string }[] = [
+  { value: "entry", label: "ללא ניסיון" }, { value: "junior", label: "ג'וניור" }, { value: "mid", label: "ביניים" },
+  { value: "senior", label: "בכיר" }, { value: "lead", label: "ראש צוות" }, { value: "manager", label: "ניהול" },
+];
+export const SOURCE_KINDS: { value: SourceKind; label: string; idHelp: string; needsToken?: boolean }[] = [
+  { value: "comeet", label: "Comeet", idHelp: "מזהה החברה (company UID), למשל 12.ABC", needsToken: true },
+  { value: "greenhouse", label: "Greenhouse", idHelp: "שם הלוח מהכתובת boards.greenhouse.io/<שם>" },
+  { value: "lever", label: "Lever", idHelp: "שם החברה מהכתובת jobs.lever.co/<שם>" },
+];

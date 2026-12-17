@@ -8,7 +8,8 @@ from fastapi.responses import JSONResponse
 from app.config import get_settings
 from app.db import init_db
 from app.llm import LLMError
-from app.routers import documents, jobs, profile
+from app.routers import documents, jobs, profile, search
+from app.scheduler import start_scheduler
 
 logging.basicConfig(level=logging.INFO)
 
@@ -16,10 +17,13 @@ logging.basicConfig(level=logging.INFO)
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    scheduler = start_scheduler()
     yield
+    if scheduler is not None:
+        scheduler.shutdown(wait=False)
 
 
-app = FastAPI(title="Job Agent API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Job Agent API", version="0.2.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_origin_list, allow_credentials=True,
                    allow_methods=["*"], allow_headers=["*"])
 
@@ -41,3 +45,4 @@ def health():
 app.include_router(profile.router)
 app.include_router(jobs.router)
 app.include_router(documents.router)
+app.include_router(search.router)
