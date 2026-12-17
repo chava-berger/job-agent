@@ -82,7 +82,8 @@ export type JobStatus = "new" | "interested" | "not_relevant";
 export interface SearchPreferences {
   roles: string[]; locations: string[]; work_modes: WorkMode[]; employment_types: EmploymentType[];
   seniority: Seniority[]; min_salary: number | null; include_companies: string[]; exclude_companies: string[];
-  exclude_keywords: string[]; min_score: number; auto_documents_min_score: number | null;
+  exclude_keywords: string[]; min_score: number; daily_application_limit: number; applications_paused: boolean;
+  auto_documents_min_score: number | null;
   auto_documents_tone: Tone; digest_enabled: boolean;
 }
 export interface SourceIn { kind: SourceKind; name: string; identifier: string; token: string; enabled: boolean }
@@ -128,3 +129,41 @@ export const SOURCE_KINDS: { value: SourceKind; label: string; idHelp: string; n
   { value: "greenhouse", label: "Greenhouse", idHelp: "שם הלוח מהכתובת boards.greenhouse.io/<שם>" },
   { value: "lever", label: "Lever", idHelp: "שם החברה מהכתובת jobs.lever.co/<שם>" },
 ];
+
+// ------------------------------------------------------------------ phase 3: applications
+
+export type AppStatus = "pending" | "approved" | "submitting" | "needs_input" | "tested" | "manual" | "failed"
+  | "sent" | "viewed" | "interview" | "rejected" | "offer" | "declined" | "withdrawn";
+export type TrackStatus = "sent" | "viewed" | "interview" | "rejected" | "offer" | "withdrawn";
+
+export interface Application {
+  id: number; job_id: number; job_title: string; company: string; job_url: string; source: string;
+  score: number | null; pros: string[]; cons: string[]; status: AppStatus;
+  resume_doc_id: number | null; letter_doc_id: number | null; answers: Record<string, string>; missing: string[];
+  filled: { label: string; value: string; source: string }[]; screenshots: string[]; mode: string; error: string;
+  history: { at: string; status: string; note: string }[]; approved_at: string | null; submitted_at: string | null; created_at: string;
+}
+export interface QueueSummary { paused: boolean; daily_limit: number; sent_today: number; mode: string }
+export interface Answer { id: number; question: string; answer: string }
+
+export const appsApi = {
+  summary: () => request<QueueSummary>("/api/applications/summary"),
+  list: (view: "queue" | "tracking" | "all") => request<Application[]>(`/api/applications?view=${view}`),
+  get: (id: number) => request<Application>(`/api/applications/${id}`),
+  create: (job_id: number) => request<Application>("/api/applications", json("POST", { job_id })),
+  approve: (id: number, answers: Record<string, string> = {}) =>
+    request<Application>(`/api/applications/${id}/approve`, json("POST", { answers, remember: true })),
+  decline: (id: number) => request<Application>(`/api/applications/${id}/decline`, { method: "POST" }),
+  setStatus: (id: number, status: TrackStatus, note = "") => request<Application>(`/api/applications/${id}/status`, json("POST", { status, note })),
+  process: () => request<{ status: string }>("/api/applications/process", { method: "POST" }),
+  screenshotUrl: (id: number, name: string) => `/api/applications/${id}/screenshots/${encodeURIComponent(name)}`,
+  answers: () => request<Answer[]>("/api/answers"),
+  saveAnswer: (question: string, answer: string) => request<Answer>("/api/answers", json("POST", { question, answer })),
+  deleteAnswer: (id: number) => request<void>(`/api/answers/${id}`, { method: "DELETE" }),
+};
+
+export const APP_STATUS_LABEL: Record<AppStatus, string> = {
+  pending: "ממתין לאישור", approved: "אושר, בתור להגשה", submitting: "מגיש...", needs_input: "חסרות תשובות",
+  tested: "נבדק (לא נשלח)", manual: "דורש הגשה ידנית", failed: "נכשל", sent: "נשלח", viewed: "נצפה",
+  interview: "ראיון", rejected: "נדחה", offer: "הצעה", declined: "לא הוגש", withdrawn: "בוטל",
+};

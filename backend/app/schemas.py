@@ -143,6 +143,8 @@ class SearchPreferences(BaseModel):
     exclude_companies: list[str] = Field(default_factory=list)
     exclude_keywords: list[str] = Field(default_factory=list, description="Titles containing these are skipped")
     min_score: int = Field(default=50, ge=0, le=100, description="Jobs below this score are hidden by default")
+    daily_application_limit: int = Field(default=10, ge=0, le=100)
+    applications_paused: bool = False
     auto_documents_min_score: int | None = Field(default=None, ge=0, le=100,
                                                  description="Prepare resume + letter automatically above this score")
     auto_documents_tone: Tone = "professional"
@@ -204,3 +206,68 @@ class NotificationOut(BaseModel):
     channels: list
     errors: list
     created_at: datetime
+
+
+
+# ------------------------------------------------------------------ phase 3: applications
+
+AppStatus = Literal["pending", "approved", "submitting", "needs_input", "tested", "manual", "failed", "sent", "viewed",
+                    "interview", "rejected", "offer", "declined", "withdrawn"]
+PIPELINE_STATUSES = ("sent", "viewed", "interview", "rejected", "offer", "withdrawn")
+
+
+class ApplicationOut(BaseModel):
+    id: int
+    job_id: int
+    job_title: str
+    company: str
+    job_url: str
+    source: str
+    score: int | None
+    pros: list[str]
+    cons: list[str]
+    status: AppStatus
+    resume_doc_id: int | None
+    letter_doc_id: int | None
+    answers: dict
+    missing: list[str]
+    filled: list[dict]
+    screenshots: list[str]
+    mode: str
+    error: str
+    history: list[dict]
+    approved_at: datetime | None
+    submitted_at: datetime | None
+    created_at: datetime
+
+
+class ApplicationCreate(BaseModel):
+    job_id: int
+
+
+class ApproveRequest(BaseModel):
+    answers: dict[str, str] = Field(default_factory=dict, description="Answers to missing questions")
+    remember: bool = True  # save answers to the answer bank for next time
+
+
+class StatusUpdate(BaseModel):
+    status: Literal["sent", "viewed", "interview", "rejected", "offer", "withdrawn"]
+    note: str = ""
+
+
+class AnswerOut(BaseModel):
+    id: int
+    question: str
+    answer: str
+
+
+class AnswerIn(BaseModel):
+    question: str = Field(min_length=1)
+    answer: str
+
+
+class QueueSummary(BaseModel):
+    paused: bool
+    daily_limit: int
+    sent_today: int
+    mode: str

@@ -12,6 +12,7 @@ from apscheduler.triggers.cron import CronTrigger
 from app.config import get_settings
 from app.db import SessionLocal
 from app.llm import build_llm
+from app.services.applications import process_approved
 from app.services.notify import send_daily_digest
 from app.services.scan import ScanInProgress, run_scan
 
@@ -36,6 +37,15 @@ def scheduled_digest() -> None:
             log.exception("daily digest failed")
 
 
+def scheduled_submissions() -> None:
+    """Approved applications waiting on the pause or the daily limit go out when they lift."""
+    with SessionLocal() as db:
+        try:
+            process_approved(db)
+        except Exception:
+            log.exception("processing approved applications failed")
+
+
 def _cron(hhmm: str, tz: str) -> CronTrigger:
     h, m = hhmm.strip().split(":")
     return CronTrigger(hour=int(h), minute=int(m), timezone=tz)
@@ -52,6 +62,7 @@ def start_scheduler() -> BackgroundScheduler | None:
     if s.digest_time.strip():
         sched.add_job(scheduled_digest, _cron(s.digest_time, s.timezone), id="digest", coalesce=True,
                       misfire_grace_time=3600)
+    sched.add_job(scheduled_submissions, "interval", minutes=15, id="submissions", coalesce=True, max_instances=1)
     sched.start()
     log.info("scheduler started: scans at %s, digest at %s (%s)", s.scan_times, s.digest_time, s.timezone)
     return sched

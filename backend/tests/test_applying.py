@@ -1,0 +1,216 @@
+"""Form filling: planning logic, a real browser against local forms, and the approval flow."""
+
+import os
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from app.schemas import ContactInfo, Experience, ProfileData
+from app.services.applying import browser
+from app.services.applying.fields import FillContext, FormField, plan, question_key
+
+PROFILE = ProfileData(contact=ContactInfo(full_name="ישראל ישראלי", email="israel@example.com", phone="050-1234567",
+                                          links=["https://www.linkedin.com/in/israel", "https://github.com/israel"]),
+                      experience=[Experience(title="Backend Developer", company="Alpha", start="2021", end="היום")])
+
+
+def ctx(tmp_path: Path, answers=None) -> FillContext:
+    resume = tmp_path / "resume.pdf"
+    resume.write_bytes(b"%PDF-1.4 test")
+    return FillContext(profile=PROFILE, answers={question_key(k): v for k, v in (answers or {}).items()},
+                       resume_path=str(resume), letter_path=None, letter_text="Dear team, ...")
+
+
+def test_plan_maps_profile_and_reports_missing(tmp_path):
+    fields = [FormField(ref="a", kind="text", label="First Name *", required=True),
+              FormField(ref="b", kind="text", label="Last Name *", required=True),
+              FormField(ref="c", kind="email", label="Email", required=True),
+              FormField(ref="d", kind="file", label="Resume/CV", required=True),
+              FormField(ref="e", kind="text", label="LinkedIn Profile"),
+              FormField(ref="f", kind="text", label="Current company"),
+              FormField(ref="g", kind="select", label="Require visa sponsorship? *", required=True, options=["Yes", "No"]),
+              FormField(ref="h", kind="textarea", label="Additional information"),
+              FormField(ref="i", kind="text", label="Favourite colour")]
+    decisions, missing = plan(fields, ctx(tmp_path))
+    values = {d.field.ref: d.value for d in decisions}
+    assert values["a"] == "ישראל" and values["b"] == "ישראלי" and values["c"] == "israel@example.com"
+    assert values["d"].endswith("resume.pdf")
+    assert values["e"] == "https://www.linkedin.com/in/israel" and values["f"] == "Alpha"
+    assert values["h"].startswith("Dear team") and values["i"] is None
+    assert missing == ["Require visa sponsorship? *"]
+
+    decisions, missing = plan(fields, ctx(tmp_path, {"Require visa sponsorship?": "no"}))
+    assert missing == [] and {d.field.ref: d.value for d in decisions}["g"] == "No"
+
+
+# ------------------------------------------------------------------ real browser on local forms
+
+EXE = os.environ.get("PLAYWRIGHT_EXECUTABLE_PATH") or ("/opt/pw-browsers/chromium" if Path("/opt/pw-browsers/chromium").exists() else "")
+
+
+def _browser_available() -> bool:
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            p.chromium.launch(executable_path=EXE or None).close()
+        return True
+    except Exception:
+        return False
+
+
+needs_browser = pytest.mark.skipif(not _browser_available(), reason="no Playwright browser installed")
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def do_POST(self):  # any submit lands on a thank-you page
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        body = b"<html><body><h1>Thank you for applying!</h1></body></html>"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+@pytest.fixture(scope="module")
+def form_server():
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=str(Path(__file__).parent / "forms")))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+
+
+def run(url, c, tmp_path, live, source="greenhouse"):
+    return browser.run_form(url, source, c, tmp_path / "shots", "t", live=live, executable_path=EXE, timeout_s=20)
+
+
+@needs_browser
+def test_greenhouse_form_needs_answer_then_submits(form_server, tmp_path):
+    r = run(f"{form_server}/greenhouse.html", ctx(tmp_path), tmp_path, live=True)
+    assert r.status == "needs_input"
+    assert any("visa" in m for m in r.missing)
+    assert r.screenshots and (tmp_path / "shots" / r.screenshots[0]).exists()
+
+    c = ctx(tmp_path, {"Will you now or in the future require visa sponsorship?": "No"})
+    dry = run(f"{form_server}/greenhouse.html", c, tmp_path, live=False)
+    assert dry.status == "dry_run_ok"
+    filled = {f["label"]: f["value"] for f in dry.filled}
+    assert filled["First Name *"] == "ישראל" and filled["Resume/CV *"] == "resume.pdf"
+
+    sent = run(f"{form_server}/greenhouse.html", c, tmp_path, live=True)
+    assert sent.status == "sent", sent.error
+    assert any("submitted" in s for s in sent.screenshots)
+
+
+@needs_browser
+def test_lever_form_with_radio_question(form_server, tmp_path):
+    c = ctx(tmp_path, {"Are you able to work from our Tel Aviv office 3 days a week?": "yes"})
+    r = run(f"{form_server}/lever.html", c, tmp_path, live=True, source="manual")
+    assert r.status == "sent", (r.error, r.missing)
+    filled = {f["label"]: f["value"] for f in r.filled}
+    assert filled["Full name ✱"] == "ישראל ישראלי" and filled["Current company"] == "Alpha"
+    assert filled["Additional information"].startswith("Dear team")
+
+
+@needs_browser
+def test_captcha_requires_manual_submission(form_server, tmp_path):
+    r = run(f"{form_server}/captcha.html", ctx(tmp_path), tmp_path, live=True)
+    assert r.status == "manual" and "CAPTCHA" in r.error
+
+
+def test_lever_apply_url():
+    assert browser.apply_url("lever", "https://jobs.lever.co/acme/123") == "https://jobs.lever.co/acme/123/apply"
+    assert browser.apply_url("greenhouse", "https://x/y") == "https://x/y"
+
+
+# ------------------------------------------------------------------ approval flow through the API
+
+def _scanned_job(client, monkeypatch):
+    from app.services import connectors
+    from tests import fixtures_sources as fx
+    from tests.test_search import PREFS
+    monkeypatch.setattr(connectors, "http_get_json", fx.fake_get)
+    client.put("/api/preferences", json={**PREFS, "daily_application_limit": 1})
+    client.post("/api/sources", json={"kind": "greenhouse", "identifier": "acme", "name": "Acme"})
+    client.post("/api/sources", json={"kind": "lever", "identifier": "beta", "name": "Beta"})
+    client.post("/api/scan")
+    return client.get("/api/board").json()[0]["id"]
+
+
+def test_approval_flow(profile_client, monkeypatch, tmp_path):
+    from app.config import get_settings
+    client = profile_client
+    monkeypatch.setattr(get_settings(), "data_dir", str(tmp_path))
+    monkeypatch.setattr(get_settings(), "submit_mode", "live")
+    calls = []
+
+    def fake_run(url, source, c, shots_dir, prefix, live, **kw):
+        calls.append((url, live, dict(c.answers)))
+        shots_dir.mkdir(parents=True, exist_ok=True)
+        (shots_dir / f"{prefix}.png").write_bytes(b"png")
+        if question_key("Visa?") not in c.answers:
+            return browser.FillResult(status="needs_input", missing=["Visa?"], screenshots=[f"{prefix}.png"])
+        return browser.FillResult(status="sent", filled=[{"label": "Email", "value": "x", "source": "profile"}],
+                                  screenshots=[f"{prefix}.png"])
+    monkeypatch.setattr(browser, "run_form", fake_run)
+
+    job_id = _scanned_job(client, monkeypatch)
+    app = client.post("/api/applications", json={"job_id": job_id}).json()
+    assert app["status"] == "pending" and app["resume_doc_id"] and app["letter_doc_id"]
+    assert calls == []  # nothing is submitted before approval
+    assert client.post("/api/applications", json={"job_id": job_id}).json()["id"] == app["id"]  # idempotent
+
+    client.post(f"/api/applications/{app['id']}/approve", json={})
+    a = client.get(f"/api/applications/{app['id']}").json()
+    assert a["status"] == "needs_input" and a["missing"] == ["Visa?"]
+
+    client.post(f"/api/applications/{app['id']}/approve", json={"answers": {"Visa?": "No"}})
+    a = client.get(f"/api/applications/{app['id']}").json()
+    assert a["status"] == "sent" and a["submitted_at"] and a["mode"] == "live"
+    assert [h["status"] for h in a["history"]] == ["pending", "approved", "submitting", "needs_input",
+                                                   "approved", "submitting", "sent"]
+    assert client.get("/api/answers").json()[0]["answer"] == "No"  # remembered for next time
+    shot = client.get(f"/api/applications/{a['id']}/screenshots/{a['screenshots'][-1]}")
+    assert shot.status_code == 200
+    assert client.get(f"/api/applications/{a['id']}/screenshots/..%2F..%2Fetc%2Fpasswd").status_code == 404
+
+    # tracking board statuses
+    client.post(f"/api/applications/{a['id']}/status", json={"status": "interview"})
+    tracking = client.get("/api/applications?view=tracking").json()
+    assert tracking[0]["status"] == "interview"
+    assert client.get("/api/applications/summary").json()["sent_today"] == 1
+
+    # daily limit (1) reached: a second approval is refused
+    other = next(j["id"] for j in client.get("/api/board").json() if j["id"] != job_id)
+    app2 = client.post("/api/applications", json={"job_id": other}).json()
+    r = client.post(f"/api/applications/{app2['id']}/approve", json={})
+    assert r.status_code == 409 and "מגבלת" in r.json()["detail"]
+
+
+def test_pause_and_decline(profile_client, monkeypatch, tmp_path):
+    from app.config import get_settings
+    client = profile_client
+    monkeypatch.setattr(get_settings(), "data_dir", str(tmp_path))
+    monkeypatch.setattr(browser, "run_form", lambda *a, **k: browser.FillResult(status="dry_run_ok"))
+    job_id = _scanned_job(client, monkeypatch)
+    prefs = client.get("/api/preferences").json()
+    client.put("/api/preferences", json={**prefs, "applications_paused": True})
+
+    app = client.post("/api/applications", json={"job_id": job_id}).json()
+    client.post(f"/api/applications/{app['id']}/approve", json={})
+    assert client.get(f"/api/applications/{app['id']}").json()["status"] == "approved"  # waits while paused
+
+    client.put("/api/preferences", json={**prefs, "applications_paused": False})
+    client.post("/api/applications/process")
+    a = client.get(f"/api/applications/{app['id']}").json()
+    assert a["status"] == "tested" and a["mode"] == "dry_run"  # default mode never clicks submit
+
+    a = client.post(f"/api/applications/{app['id']}/decline").json()
+    assert a["status"] == "declined"
+    assert job_id in [j["id"] for j in client.get("/api/board?status=not_relevant").json()]

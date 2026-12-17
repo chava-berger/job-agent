@@ -155,3 +155,42 @@ class Notification(Base):
     channels: Mapped[list] = mapped_column(JSON, default=list)  # where it was delivered
     errors: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Application(Base):
+    """One application to one job. Nothing is submitted before the user approves it."""
+
+    __tablename__ = "application"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("job.id", ondelete="CASCADE"), unique=True)
+    # pending -> approved -> submitting -> sent | needs_input | manual | failed
+    # pipeline after sent: viewed | interview | rejected | offer ; user can also decline (declined) or withdraw
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    resume_doc_id: Mapped[int | None] = mapped_column(ForeignKey("document.id", ondelete="SET NULL"), nullable=True)
+    letter_doc_id: Mapped[int | None] = mapped_column(ForeignKey("document.id", ondelete="SET NULL"), nullable=True)
+    answers: Mapped[dict] = mapped_column(JSON, default=dict)  # question label -> answer, for this application
+    missing: Mapped[list] = mapped_column(JSON, default=list)  # questions the form asked that we couldn't answer
+    filled: Mapped[list] = mapped_column(JSON, default=list)  # [{label, value, source}] what was put in the form
+    screenshots: Mapped[list] = mapped_column(JSON, default=list)  # file names under data/screenshots
+    mode: Mapped[str] = mapped_column(String(16), default="")  # dry_run | live
+    error: Mapped[str] = mapped_column(Text, default="")
+    history: Mapped[list] = mapped_column(JSON, default=list)  # [{at, status, note}]
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    job: Mapped[Job] = relationship()
+
+
+class AnswerBank(Base):
+    """Answers to screening questions, reused across applications (e.g. "Do you need a visa?")."""
+
+    __tablename__ = "answer_bank"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(String(512), unique=True, index=True)  # normalized question
+    question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

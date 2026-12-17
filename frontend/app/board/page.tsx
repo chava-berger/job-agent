@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api, searchApi, type BoardJob, type DocumentOut, type JobStatus, type ScanRun } from "@/lib/api";
+import { api, appsApi, searchApi, type BoardJob, type DocumentOut, type JobStatus, type ScanRun } from "@/lib/api";
 import DocumentCard from "@/app/components/DocumentCard";
 
 const TABS: { value: JobStatus; label: string }[] = [
@@ -92,6 +92,14 @@ function JobRow({ job, onStatus }: { job: BoardJob; onStatus: (s: JobStatus) => 
     }
   }
 
+  const [queued, setQueued] = useState(false);
+  async function enqueue() {
+    setBusy("queue"); setError("");
+    try { await appsApi.create(job.id); setQueued(true); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(""); }
+  }
+
   async function make(kind: "resume" | "letter") {
     setBusy(kind); setError("");
     try {
@@ -128,6 +136,8 @@ function JobRow({ job, onStatus }: { job: BoardJob; onStatus: (s: JobStatus) => 
         <button className="btn-ghost" onClick={expand}>{open ? "הסתרת מסמכים" : `מסמכים (${job.document_ids.length + docs.filter((d) => !job.document_ids.includes(d.id)).length})`}</button>
         <button className="btn-ghost" disabled={!!busy} onClick={() => make("resume")}>{busy === "resume" ? "מכין..." : "קו\"ח מותאם"}</button>
         <button className="btn-ghost" disabled={!!busy} onClick={() => make("letter")}>{busy === "letter" ? "כותב..." : "מכתב מקדים"}</button>
+        {queued ? <a className="btn-ghost text-green-700" href="/queue">בתור האישור ←</a>
+          : <button className="btn-primary" disabled={!!busy} onClick={enqueue}>{busy === "queue" ? "מכין..." : "להגשה"}</button>}
       </div>
       {error && <div className="text-sm text-red-600">{error}</div>}
       {open && docs.map((d) => <DocumentCard key={d.id} doc={d} />)}

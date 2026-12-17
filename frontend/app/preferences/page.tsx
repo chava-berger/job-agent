@@ -6,6 +6,7 @@ import {
   type SearchPreferences, type SourceIn, type SourceOut, type Tone,
 } from "@/lib/api";
 import { CheckGroup, ListInput } from "@/app/components/fields";
+import AnswerBankSection from "@/app/components/AnswerBank";
 
 const blankSource = (): SourceIn => ({ kind: "greenhouse", name: "", identifier: "", token: "", enabled: true });
 
@@ -115,11 +116,22 @@ export default function PreferencesPage() {
             </div>
           </>
         )}
+        <div>
+          <label className="label">מגבלת הגשות ליום</label>
+          <input className="input" type="number" min={0} max={100} value={prefs.daily_application_limit}
+                 onChange={(e) => set("daily_application_limit", Number(e.target.value))} />
+        </div>
+        <label className="flex items-center gap-2 text-sm md:col-span-2">
+          <input type="checkbox" checked={prefs.applications_paused} onChange={(e) => set("applications_paused", e.target.checked)} />
+          השהיית כל ההגשות
+        </label>
         <label className="flex items-center gap-2 text-sm md:col-span-3">
           <input type="checkbox" checked={prefs.digest_enabled} onChange={(e) => set("digest_enabled", e.target.checked)} />
           לשלוח סיכום יומי של משרות חדשות (מייל או טלגרם מוגדרים בקובץ ‎.env)
         </label>
       </section>
+
+      <AnswerBankSection />
 
       <section className="card space-y-4">
         <div className="text-lg font-semibold">מקורות משרות</div>
