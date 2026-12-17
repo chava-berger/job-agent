@@ -2,6 +2,8 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -31,6 +33,27 @@ app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_origin_list
 @app.exception_handler(LLMError)
 async def llm_error(_: Request, exc: LLMError):
     return JSONResponse(status_code=502, content={"detail": str(exc)})
+
+
+FIELD_LABELS = {
+    "roles": "תפקידים", "locations": "מיקומים", "work_modes": "אופן עבודה", "employment_types": "סוג משרה",
+    "seniority": "רמת ניסיון", "min_salary": "שכר מינימלי", "include_companies": "חברות מועדפות",
+    "exclude_companies": "חברות לחסימה", "exclude_keywords": "מילים בכותרת", "min_score": "ציון מינימלי",
+    "daily_application_limit": "מגבלת הגשות ליום", "auto_documents_min_score": "ציון להכנת מסמכים",
+    "auto_documents_tone": "טון המכתב", "description": "תיאור המשרה", "identifier": "מזהה", "name": "שם",
+}
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_: Request, exc: RequestValidationError):
+    """Keep pydantic's errors, and add one readable Hebrew line the UI can show as-is."""
+    parts = []
+    for e in exc.errors():
+        loc = [str(x) for x in e.get("loc", []) if x not in ("body", "query", "path")]
+        field = next((FIELD_LABELS[x] for x in loc if x in FIELD_LABELS), ".".join(loc) or "בקשה")
+        parts.append(f"{field}: {e.get('msg', '')}")
+    return JSONResponse(status_code=422, content={"detail": "ערך לא תקין. " + "; ".join(dict.fromkeys(parts)),
+                                                  "errors": jsonable_encoder(exc.errors())})
 
 
 @app.get("/api/health")

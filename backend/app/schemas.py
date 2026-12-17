@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 Lang = Literal["he", "en"]
 Tone = Literal["professional", "friendly", "confident"]
@@ -138,17 +138,48 @@ class SearchPreferences(BaseModel):
     work_modes: list[WorkMode] = Field(default_factory=list, description="Empty = any")
     employment_types: list[EmploymentType] = Field(default_factory=list, description="Empty = any")
     seniority: list[Seniority] = Field(default_factory=list, description="Empty = any")
-    min_salary: int | None = Field(default=None, description="Monthly ILS; only applied when a job states a salary")
+    min_salary: int | None = Field(default=None, ge=0, description="Monthly ILS; only applied when a job states a salary")
     include_companies: list[str] = Field(default_factory=list, description="If set, only these companies")
     exclude_companies: list[str] = Field(default_factory=list)
     exclude_keywords: list[str] = Field(default_factory=list, description="Titles containing these are skipped")
-    min_score: int = Field(default=50, ge=0, le=100, description="Jobs below this score are hidden by default")
-    daily_application_limit: int = Field(default=10, ge=0, le=100)
+    min_score: int | None = Field(default=50, ge=0, le=100, description="Jobs below this score are hidden by default")
+    daily_application_limit: int | None = Field(default=10, ge=0, le=100)
     applications_paused: bool = False
     auto_documents_min_score: int | None = Field(default=None, ge=0, le=100,
                                                  description="Prepare resume + letter automatically above this score")
     auto_documents_tone: Tone = "professional"
     digest_enabled: bool = True
+
+    @field_validator("min_salary", "auto_documents_min_score", mode="before")
+    @classmethod
+    def _optional_int(cls, v):
+        """Number inputs can send "", null or a decimal: treat empty as unset and round decimals."""
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        if isinstance(v, str):
+            v = v.replace(",", "").strip()
+        try:
+            return round(float(v))
+        except (TypeError, ValueError):
+            return v  # let pydantic report it
+
+    @field_validator("min_score", "daily_application_limit", mode="before")
+    @classmethod
+    def _required_int(cls, v):
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None  # falls back to the default below
+        if isinstance(v, str):
+            v = v.strip()
+        try:
+            return round(float(v))
+        except (TypeError, ValueError):
+            return v
+
+    def model_post_init(self, _ctx) -> None:
+        if self.min_score is None:
+            self.min_score = 50
+        if self.daily_application_limit is None:
+            self.daily_application_limit = 10
 
 
 class SourceIn(BaseModel):
