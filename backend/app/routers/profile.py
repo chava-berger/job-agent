@@ -67,13 +67,13 @@ def update_profile(body: ProfileUpdate, db: Session = Depends(get_db)):
 def translate(body: TranslateRequest, db: Session = Depends(get_db), llm: LLM | None = Depends(get_llm)):
     p, data = require_profile(db)
     if llm is None:
-        raise HTTPException(503, "תרגום דורש חיבור ל-Claude API (ANTHROPIC_API_KEY).")
+        raise HTTPException(503, "תרגום דורש מפתח AI (ANTHROPIC_API_KEY או GEMINI_API_KEY).")
     if body.target_language == p.language:
         raise HTTPException(400, "הפרופיל כבר בשפה הזו.")
     translated, warnings = translate_profile(data, body.target_language, llm)
     doc = Document(job_id=None, kind="resume", language=body.target_language, title="קו\"ח מתורגם"
                    if body.target_language == "he" else "Translated resume",
-                   content=translated.model_dump(), warnings=warnings, method="claude")
+                   content=translated.model_dump(), warnings=warnings, method="ai")
     db.add(doc)
     db.commit()
     return document_out(doc)

@@ -80,7 +80,7 @@ def _profile_in(lang: str, profile_lang: str, profile: ProfileData, llm: LLM | N
     if lang == profile_lang:
         return profile, lang, []
     if llm is None:
-        return profile, profile_lang, ["השפה המבוקשת שונה משפת הפרופיל ואין חיבור ל-Claude לתרגום, "
+        return profile, profile_lang, ["השפה המבוקשת שונה משפת הפרופיל ואין מפתח AI לתרגום, "
                                        "לכן המסמך נוצר בשפת הפרופיל."]
     translated, warnings = translate_profile(profile, lang, llm)
     return translated, lang, warnings

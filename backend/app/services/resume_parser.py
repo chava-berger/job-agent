@@ -1,6 +1,6 @@
 """Turn raw resume text into a structured `ProfileData`.
 
-With Claude: structured extraction (no invention, original language kept).
+With an AI provider: structured extraction (no invention, original language kept).
 Without: a best-effort heuristic section splitter; the user fixes the rest in the profile editor.
 """
 
@@ -28,7 +28,7 @@ def parse_resume(text: str, llm: LLM | None) -> tuple[ProfileData, str]:
             output=ProfileData,
             max_tokens=16000,
         )
-        return data, "claude"
+        return data, "ai"
     return parse_resume_heuristic(text), "heuristic"
 
 

@@ -47,10 +47,10 @@ def generate_cover_letter(profile: ProfileData, job_title: str, company: str, de
                           llm: LLM | None) -> tuple[CoverLetter, list[str], str]:
     if llm is not None:
         letter, warnings = _llm_letter(profile, job_title, company, description, keywords, tone, lang, llm)
-        method = "claude"
+        method = "ai"
     else:
         letter, warnings = _template_letter(profile, job_title, company, keywords, tone, lang), [
-            "נוצר במצב בסיסי (ללא Claude) מתבנית קבועה. כדאי לערוך לפני שליחה."]
+            "נוצר במצב בסיסי (ללא בינה מלאכותית) מתבנית קבועה. כדאי לערוך לפני שליחה."]
         method = "heuristic"
     n = body_words(letter)
     if not MIN_WORDS <= n <= MAX_WORDS:

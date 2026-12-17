@@ -36,7 +36,7 @@ export default function DocumentCard({ doc, onChange, onDelete }: {
           <div className="text-xs text-slate-500">
             {doc.language === "he" ? "עברית" : "English"}
             {doc.tone && ` · טון: ${({ professional: "מקצועי", friendly: "ידידותי", confident: "בטוח בעצמו" } as Record<string, string>)[doc.tone]}`}
-            {` · ${doc.method === "claude" ? "נכתב עם Claude" : doc.method === "edited" ? "נערך ידנית" : "מצב בסיסי"}`}
+            {` · ${doc.method === "ai" ? "נכתב עם AI" : doc.method === "edited" ? "נערך ידנית" : "מצב בסיסי"}`}
             {isLetter && ` · ${words} מילים`}
           </div>
         </div>

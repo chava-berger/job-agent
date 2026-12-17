@@ -65,7 +65,7 @@ export default function ProfilePage() {
       </div>
       {meta.file && (
         <p className="text-sm text-slate-500">
-          מקור: {meta.file} · {meta.method === "claude" ? "חולץ בעזרת Claude" : meta.method === "heuristic" ? "חולץ במצב בסיסי, מומלץ לבדוק כל שדה" : "נערך ידנית"}
+          מקור: {meta.file} · {meta.method === "ai" ? "חולץ בעזרת AI" : meta.method === "heuristic" ? "חולץ במצב בסיסי, מומלץ לבדוק כל שדה" : "נערך ידנית"}
         </p>
       )}
       {msg && <div className={`card text-sm ${msg.ok ? "border-green-200 bg-green-50 text-green-800" : "border-red-200 bg-red-50 text-red-700"}`}>{msg.text}</div>}

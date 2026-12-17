@@ -35,7 +35,7 @@ Hard rules (violations make the resume unusable):
 def tailor_resume(profile: ProfileData, job_title: str, description: str, keywords: list[Keyword],
                   lang: str, llm: LLM | None) -> tuple[ProfileData, list[str], str]:
     if llm is not None:
-        return (*_tailor_llm(profile, job_title, description, keywords, lang, llm), "claude")
+        return (*_tailor_llm(profile, job_title, description, keywords, lang, llm), "ai")
     return (*_tailor_heuristic(profile, keywords), "heuristic")
 
 
@@ -50,7 +50,7 @@ def _tailor_heuristic(profile: ProfileData, keywords: list[Keyword]) -> tuple[Pr
     for role in out.experience:
         role.bullets = sorted(role.bullets, key=lambda b: -hits(b))
     out.skills = sorted(out.skills, key=lambda s: -hits(s))
-    warnings = ["נוצר במצב בסיסי (ללא Claude): סדר הבולטים והכישורים הותאם למשרה, הניסוח לא שונה."]
+    warnings = ["נוצר במצב בסיסי (ללא בינה מלאכותית): סדר הבולטים והכישורים הותאם למשרה, הניסוח לא שונה."]
     return out, warnings
 
 

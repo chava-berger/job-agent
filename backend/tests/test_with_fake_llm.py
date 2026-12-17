@@ -44,15 +44,15 @@ def test_claude_mode(client):
     fake = FakeLLM()
     app.dependency_overrides[get_llm] = lambda: fake
     r = client.post("/api/profile/upload", files={"file": ("cv.docx", make_docx("שורה " * 20), "x")})
-    assert r.json()["extraction_method"] == "claude"
+    assert r.json()["extraction_method"] == "ai"
     job = client.post("/api/jobs", json={"title": "Backend", "company": "X", "description": HE_JOB}).json()
 
     m = client.post(f"/api/jobs/{job['id']}/match").json()
-    assert m["score"] == 50 and m["missing_keywords"] == ["Kubernetes"] and m["method"] == "claude"
+    assert m["score"] == 50 and m["missing_keywords"] == ["Kubernetes"] and m["method"] == "ai"
 
     res = client.post(f"/api/jobs/{job['id']}/resume", json={}).json()
     assert res["content"]["summary"] == "מפתחת עם ניסיון ב-Python."
-    assert res["method"] == "claude"
+    assert res["method"] == "ai"
 
     letter = client.post(f"/api/jobs/{job['id']}/cover-letter", json={"tone": "friendly"}).json()
     assert fake.letters == 2

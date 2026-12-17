@@ -1,4 +1,4 @@
-"""Hebrew <-> English profile translation (requires Claude)."""
+"""Hebrew <-> English profile translation (requires an AI provider)."""
 
 from app.llm import LLM
 from app.schemas import ProfileData

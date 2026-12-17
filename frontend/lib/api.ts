@@ -20,7 +20,7 @@ export interface DocumentOut {
   id: number; job_id: number | null; kind: "resume" | "cover_letter"; language: Lang; tone: string | null;
   title: string; content: Record<string, unknown>; warnings: string[]; method: string; created_at: string;
 }
-export interface Health { status: string; ai: boolean; models: { writing: string; scoring: string } }
+export interface Health { status: string; ai: boolean; provider: "anthropic" | "gemini" | null; models: { writing: string; scoring: string } }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);

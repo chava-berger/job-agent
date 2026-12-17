@@ -64,7 +64,7 @@ export default function TailorPage() {
             <ScoreRing score={report.score} />
             <div>
               <div className="text-lg font-semibold">ציון התאמה</div>
-              <div className="text-sm text-slate-500">{report.method === "claude" ? "מילות המפתח זוהו בעזרת Claude" : "ניתוח בסיסי לפי מילות מפתח"}</div>
+              <div className="text-sm text-slate-500">{report.method === "ai" ? "מילות המפתח זוהו בעזרת AI" : "ניתוח בסיסי לפי מילות מפתח"}</div>
             </div>
           </div>
           <Chips title="מופיע בפרופיל" items={report.matched_keywords} cls="bg-green-100 text-green-800" />

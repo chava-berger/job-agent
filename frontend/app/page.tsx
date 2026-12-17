@@ -21,8 +21,8 @@ export default function Home() {
       {error && <div className="card border-red-200 bg-red-50 text-red-700">{error}</div>}
       {health && !health.ai && (
         <div className="card border-amber-200 bg-amber-50 text-sm text-amber-800">
-          המערכת רצה במצב בסיסי, בלי Claude: החילוץ והמסמכים מבוססים על כללים פשוטים. כדי להפעיל כתיבה חכמה יש להגדיר
-          <code className="mx-1">ANTHROPIC_API_KEY</code> בקובץ <code>backend/.env</code>.
+          המערכת רצה במצב בסיסי, בלי AI: החילוץ והמסמכים מבוססים על כללים פשוטים. כדי להפעיל כתיבה חכמה יש להגדיר
+          <code className="mx-1">GEMINI_API_KEY</code> או <code className="mx-1">ANTHROPIC_API_KEY</code> בקובץ <code>backend/.env</code>.
         </div>
       )}
       <div className="grid gap-4 md:grid-cols-2">

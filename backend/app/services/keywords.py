@@ -67,7 +67,7 @@ def extract_keywords(description: str, extra_vocab: list[str], llm: LLM | None) 
         )
         kws = _dedupe(result.keywords)
         if kws:
-            return kws, "claude"
+            return kws, "ai"
     return extract_keywords_heuristic(description, extra_vocab), "heuristic"
 
 

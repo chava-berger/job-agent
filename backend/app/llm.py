@@ -1,4 +1,4 @@
-"""Thin wrapper over the Claude API: structured outputs + per-call cost tracking.
+"""Thin wrapper over the AI provider (Claude or Gemini): structured outputs + per-call cost tracking.
 
 The rest of the app depends only on `LLM.structured(...)`, so tests can swap in a fake.
 When no API key is configured `get_llm()` returns None and every service falls back
@@ -46,6 +46,18 @@ def estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
     return round((input_tokens * pin + output_tokens * pout) / 1_000_000, 6)
 
 
+def record_usage(db: Session | None, purpose: str, model: str, input_tokens: int, output_tokens: int) -> None:
+    if db is None:
+        return
+    try:
+        db.add(LLMUsage(purpose=purpose, model=model, input_tokens=input_tokens, output_tokens=output_tokens,
+                        cost_usd=estimate_cost(model, input_tokens, output_tokens)))
+        db.commit()
+    except Exception:  # cost tracking must never break the request
+        log.exception("failed to record LLM usage")
+        db.rollback()
+
+
 class ClaudeLLM:
     def __init__(self, api_key: str, writing_model: str, scoring_model: str, db: Session | None = None):
         import anthropic
@@ -85,26 +97,66 @@ class ClaudeLLM:
         return response.parsed_output
 
     def _record(self, purpose: str, model: str, usage) -> None:
-        if self._db is None or usage is None:
-            return
+        if usage is not None:
+            record_usage(self._db, purpose, model, usage.input_tokens, usage.output_tokens)
+
+
+class GeminiLLM:
+    """Google Gemini via the google-genai SDK, with a Pydantic response schema."""
+
+    def __init__(self, api_key: str, writing_model: str, scoring_model: str, db: Session | None = None):
+        from google import genai
+
+        self._genai = genai
+        self._client = genai.Client(api_key=api_key)
+        self.writing_model = writing_model
+        self.scoring_model = scoring_model
+        self._db = db
+
+    def structured(self, *, purpose, model, system, prompt, output, max_tokens=8000):
+        from google.genai import errors, types
+
         try:
-            self._db.add(
-                LLMUsage(
-                    purpose=purpose,
-                    model=model,
-                    input_tokens=usage.input_tokens,
-                    output_tokens=usage.output_tokens,
-                    cost_usd=estimate_cost(model, usage.input_tokens, usage.output_tokens),
-                )
+            response = self._client.models.generate_content(
+                model=model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system,
+                    response_mime_type="application/json",
+                    response_schema=output,
+                    max_output_tokens=max_tokens,
+                ),
             )
-            self._db.commit()
-        except Exception:  # cost tracking must never break the request
-            log.exception("failed to record LLM usage")
-            self._db.rollback()
+        except errors.ClientError as e:
+            if e.code in (401, 403) or "API_KEY" in str(e):
+                raise LLMError("מפתח Gemini API לא תקין") from e
+            if e.code == 429:
+                raise LLMError("חריגה ממגבלת הקצב של Gemini API, נסו שוב בעוד רגע") from e
+            if e.code == 404:
+                raise LLMError(f"המודל {model} לא נמצא ב-Gemini API. בדקו את GEMINI_WRITING_MODEL") from e
+            raise LLMError(f"שגיאת Gemini API ({e.code})") from e
+        except errors.APIError as e:
+            raise LLMError(f"שגיאת Gemini API ({e.code})") from e
+        except OSError as e:
+            raise LLMError("אין חיבור ל-Gemini API") from e
+
+        usage = response.usage_metadata
+        if usage is not None:
+            record_usage(self._db, purpose, model, usage.prompt_token_count or 0, usage.candidates_token_count or 0)
+        parsed = response.parsed
+        if isinstance(parsed, output):
+            return parsed
+        try:  # some responses only carry the JSON text
+            return output.model_validate_json(response.text or "")
+        except Exception as e:
+            raise LLMError("המודל לא החזיר מבנה תקין") from e
 
 
 def build_llm(db: Session | None = None) -> LLM | None:
     s = get_settings()
-    if not s.llm_enabled or not s.anthropic_api_key:
-        return None
-    return ClaudeLLM(s.anthropic_api_key, s.llm_writing_model, s.llm_scoring_model, db)
+    provider = s.active_provider()
+    if provider == "anthropic":
+        return ClaudeLLM(s.anthropic_api_key, s.llm_writing_model, s.llm_scoring_model, db)
+    if provider == "gemini":
+        return GeminiLLM(s.gemini_api_key, s.gemini_writing_model, s.gemini_scoring_model, db)
+    return None

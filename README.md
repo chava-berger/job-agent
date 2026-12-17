@@ -12,14 +12,15 @@
 - **קו"ח מותאם למשרה**: סדר וניסוח הבולטים והכישורים מותאמים למשרה, נשמר כגרסה.
 - **מכתב מקדים** בשלושה טונים (מקצועי, ידידותי, בטוח בעצמו), 150-200 מילים, עם עריכה.
 - **ייצוא PDF ו-DOCX** בעברית (ימין לשמאל) ובאנגלית.
-- **תרגום פרופיל** עברית ↔ אנגלית (דורש Claude).
-- **מעקב עלויות** לכל קריאה ל-Claude (`GET /api/usage`).
+- **תרגום פרופיל** עברית ↔ אנגלית (דורש מפתח AI).
+- **מעקב שימוש ועלויות** לכל קריאה למודל (`GET /api/usage`).
 
 ### בלי פרטים שלא מופיעים בפרופיל
 כל טקסט שנוצר עובר בדיקה: משפט או בולט שמכניס מספר או כישור שלא קיימים בפרופיל נדחה, ובמקומו נשאר הנוסח המקורי (או שהמכתב נכתב מחדש). שמות תפקידים, חברות ותאריכים תמיד נלקחים מהפרופיל עצמו, לא מהמודל. כל דחייה מוצגת כאזהרה ליד המסמך.
 
-### שני מצבי עבודה
-- **עם Claude** (`ANTHROPIC_API_KEY` מוגדר): חילוץ, ניסוח ומכתבים בעזרת Claude Sonnet 5.5, ומילות מפתח בעזרת Claude Haiku 5.5.
+### מצבי עבודה
+- **עם Gemini** (`GEMINI_API_KEY` מוגדר): חילוץ, ניסוח, מכתבים ומילות מפתח בעזרת Gemini (ברירת מחדל `gemini-3.6-flash`, אפשר לשנות ב-`.env`).
+- **עם Claude** (`ANTHROPIC_API_KEY` מוגדר): Claude Sonnet 5.5 לכתיבה ו-Claude Haiku 5.5 למילות מפתח. אם מוגדרים שני המפתחות, Claude נבחר אלא אם `LLM_PROVIDER=gemini`.
 - **מצב בסיסי** (בלי מפתח): חילוץ לפי כללים, מילות מפתח לפי מילון, קו"ח עם סידור מחדש בלבד ומכתב מתבנית. שימושי לפיתוח ולבדיקות, אבל האיכות נמוכה יותר.
 
 ## הרצה מקומית
@@ -31,7 +32,7 @@
 cd backend
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-cp .env.example .env          # להוסיף ANTHROPIC_API_KEY אם רוצים Claude
+cp .env.example .env          # להדביק GEMINI_API_KEY או ANTHROPIC_API_KEY
 uvicorn app.main:app --reload --port 8000
 
 # ממשק (בטרמינל נוסף)
@@ -49,13 +50,13 @@ npm run dev                   # http://localhost:3000
 ```
 backend/app/
   main.py            FastAPI
-  llm.py             עטיפה ל-Claude API: structured outputs ומעקב עלויות
+  llm.py             עטיפה ל-Claude ול-Gemini: structured outputs ומעקב עלויות
   models.py          טבלאות: profile, job, match_report, document, llm_usage
   schemas.py         ProfileData ושאר הסכמות
   routers/           profile, jobs, documents
   services/
     text_extract.py  PDF/DOCX → טקסט
-    resume_parser.py טקסט → פרופיל (Claude או כללים)
+    resume_parser.py טקסט → פרופיל (AI או כללים)
     keywords.py      מילות מפתח מתיאור משרה
     matching.py      ציון התאמה ופער כישורים
     grounding.py     בדיקה שאין פרטים מומצאים

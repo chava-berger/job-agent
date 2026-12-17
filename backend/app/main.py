@@ -32,8 +32,10 @@ async def llm_error(_: Request, exc: LLMError):
 @app.get("/api/health")
 def health():
     s = get_settings()
-    return {"status": "ok", "ai": bool(s.llm_enabled and s.anthropic_api_key),
-            "models": {"writing": s.llm_writing_model, "scoring": s.llm_scoring_model}}
+    provider = s.active_provider()
+    models = ({"writing": s.gemini_writing_model, "scoring": s.gemini_scoring_model} if provider == "gemini"
+              else {"writing": s.llm_writing_model, "scoring": s.llm_scoring_model})
+    return {"status": "ok", "ai": provider is not None, "provider": provider, "models": models}
 
 
 app.include_router(profile.router)

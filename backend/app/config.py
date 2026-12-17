@@ -12,11 +12,27 @@ class Settings(BaseSettings):
     # PostgreSQL in docker-compose; SQLite fallback so the app runs with zero setup.
     database_url: str = f"sqlite:///{BASE_DIR / 'data' / 'job_agent.db'}"
 
-    # Claude API. Leave empty to run in "offline" mode (heuristics only, no AI writing).
+    # AI provider: "auto" picks Claude if ANTHROPIC_API_KEY is set, else Gemini if GEMINI_API_KEY is set.
+    # With no key at all the app runs in basic mode (heuristics only, no AI writing).
+    llm_provider: str = "auto"  # auto | anthropic | gemini
+    llm_enabled: bool = True
+
     anthropic_api_key: str = ""
     llm_writing_model: str = "claude-sonnet-5-5"
     llm_scoring_model: str = "claude-haiku-5-5"
-    llm_enabled: bool = True
+
+    gemini_api_key: str = ""
+    gemini_writing_model: str = "gemini-3.6-flash"
+    gemini_scoring_model: str = "gemini-3.6-flash"
+
+    def active_provider(self) -> str | None:
+        if not self.llm_enabled:
+            return None
+        if self.llm_provider in ("auto", "anthropic") and self.anthropic_api_key:
+            return "anthropic"
+        if self.llm_provider in ("auto", "gemini") and self.gemini_api_key:
+            return "gemini"
+        return None
 
     cors_origins: str = "http://localhost:3000"
     max_upload_mb: int = 10
