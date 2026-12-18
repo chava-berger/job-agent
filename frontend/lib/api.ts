@@ -85,7 +85,7 @@ export interface SearchPreferences {
   exclude_keywords: string[]; min_score: number; daily_application_limit: number; applications_paused: boolean;
   auto_documents_min_score: number | null;
   auto_documents_tone: Tone; digest_enabled: boolean;
-  discover_catalog: boolean; discover_web: boolean; auto_apply: boolean; auto_apply_min_score: number | null;
+  israel_only: boolean; discover_catalog: boolean; discover_web: boolean; auto_apply: boolean; auto_apply_min_score: number | null;
 }
 export interface SourceIn { kind: SourceKind; name: string; identifier: string; token: string; enabled: boolean }
 export type SourceOrigin = "manual" | "catalog" | "web";

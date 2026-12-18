@@ -27,8 +27,7 @@ from app.models import DiscoveryProbe, JobSource
 from app.schemas import SearchPreferences
 from app.services.company_catalog import CATALOG
 from app.services.connectors import CONNECTORS, BoardNotFound, Fetch, normalize_identifier
-from app.services.search import CITY_ALIASES
-from app.services.textutil import normalize
+from app.services.search import in_israel
 
 log = logging.getLogger(__name__)
 
@@ -85,14 +84,6 @@ def _add_source(db: Session, kind: str, identifier: str, name: str, origin: str,
 
 # ------------------------------------------------------------------ catalog
 
-ISRAEL_TERMS = [a for group in CITY_ALIASES for a in group if len(a) > 2] + ["remote - israel"]
-
-
-def _in_israel(location: str) -> bool:
-    loc = normalize(location or "")
-    return any(normalize(t) in loc for t in ISRAEL_TERMS)
-
-
 def has_open_jobs(kind: str, slug: str, get: Fetch) -> bool:
     """Does this board exist and have open jobs in Israel? List endpoints, no job bodies.
 
@@ -109,7 +100,7 @@ def has_open_jobs(kind: str, slug: str, get: Fetch) -> bool:
             data = get(f"https://api.lever.co/v0/postings/{slug}", {"mode": "json"})
             locs = [((j.get("categories") or {}).get("location", "") or "")
                     for j in data if isinstance(j, dict)] if isinstance(data, list) else []
-        return any(_in_israel(x) for x in locs)
+        return any(in_israel(x) for x in locs)
     except BoardNotFound:
         return False
 

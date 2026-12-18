@@ -40,7 +40,7 @@ async def llm_error(_: Request, exc: LLMError):
 FIELD_LABELS = {
     "roles": "תפקידים", "locations": "מיקומים", "work_modes": "אופן עבודה", "employment_types": "סוג משרה",
     "seniority": "רמת ניסיון", "min_salary": "שכר מינימלי", "include_companies": "חברות מועדפות",
-    "exclude_companies": "חברות לחסימה", "exclude_keywords": "מילים בכותרת", "min_score": "ציון מינימלי",
+    "exclude_companies": "חברות לחסימה", "israel_only": "רק ישראל", "exclude_keywords": "מילים בכותרת", "min_score": "ציון מינימלי",
     "daily_application_limit": "מגבלת הגשות ליום", "auto_documents_min_score": "ציון להכנת מסמכים",
     "auto_documents_tone": "טון המכתב", "description": "תיאור המשרה", "identifier": "מזהה", "name": "שם",
 }

@@ -150,6 +150,10 @@ export default function PreferencesPage() {
           <input type="checkbox" checked={prefs.digest_enabled} onChange={(e) => set("digest_enabled", e.target.checked)} />
           לשלוח סיכום יומי של משרות חדשות (מייל או טלגרם מוגדרים בקובץ ‎.env)
         </label>
+        <label className="flex items-center gap-2 text-sm md:col-span-3">
+          <input type="checkbox" checked={prefs.israel_only} onChange={(e) => set("israel_only", e.target.checked)} />
+          רק משרות בישראל או בחברה ישראלית (חברה מהקטלוג, או שיש לה משרות בישראל). כל השאר מסוננות
+        </label>
         <div className="space-y-2 md:col-span-3">
           <div className="text-sm font-semibold">גילוי מקורות אוטומטי</div>
           <label className="flex items-center gap-2 text-sm">
