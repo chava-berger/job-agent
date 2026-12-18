@@ -16,6 +16,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -28,9 +29,13 @@ from app.services.applying import open_questions
 from app.services.applying.fields import FillContext, question_key
 from app.services.documents import create_cover_letter, create_resume, job_keywords
 from app.services.scan import load_preferences
+from app.services.search import in_israel
 
 log = logging.getLogger(__name__)
 _submit_lock = threading.Lock()
+_auto_lock = threading.Lock()  # a scan's auto-apply and the 15-minute job must not enqueue the same job twice
+SENT_STATUSES = ("sent", "viewed", "interview", "rejected", "offer", "withdrawn")
+AUTO_NOTE = "אושר אוטומטית"
 
 
 class ApplicationError(RuntimeError):
@@ -75,7 +80,14 @@ def enqueue(db: Session, job: Job, llm: LLM | None, mark_interested: bool = True
     if mark_interested:  # a manual "apply" moves the job to "interested"; auto-apply leaves the board as is
         job.status = "interested"
     db.add(app)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # another thread queued this job meanwhile
+        db.rollback()
+        existing = db.scalars(select(Application).where(Application.job_id == job.id)).first()
+        if existing is None:
+            raise
+        return existing
     return app
 
 
@@ -143,6 +155,24 @@ def auto_apply(db: Session, llm: LLM | None) -> dict:
     remaining capacity are prepared, so documents aren't generated for jobs that can't be sent yet;
     the rest are picked up on later runs.
     """
+    if not _auto_lock.acquire(blocking=False):
+        return {"approved": 0, "remaining": 0, "error": "", "skipped": "already running"}
+    try:
+        return _auto_apply(db, llm)
+    finally:
+        _auto_lock.release()
+
+
+def auto_eligible(job: Job, prefs) -> bool:
+    """Auto-submission only goes to jobs that pass the filters and, with israel_only, are located in Israel."""
+    if job is None or job.status == "not_relevant" or (job.filtered_out or ""):
+        return False
+    if prefs.israel_only and not in_israel(job.location):
+        return False
+    return prefs.auto_apply_min_score is None or (job.score or 0) >= prefs.auto_apply_min_score
+
+
+def _auto_apply(db: Session, llm: LLM | None) -> dict:
     prefs = load_preferences(db)
     stats = {"approved": 0, "remaining": 0, "error": ""}
     if not prefs.auto_apply or prefs.applications_paused:
@@ -161,19 +191,16 @@ def auto_apply(db: Session, llm: LLM | None) -> dict:
         used = max(approved_today(db), waiting)
     capacity = max(0, prefs.daily_application_limit - used)
 
-    def ok_score(job: Job) -> bool:
-        return prefs.auto_apply_min_score is None or (job.score or 0) >= prefs.auto_apply_min_score
-
     # After switching to live: forms that were only tested in dry_run go first. Their documents are ready.
     tested = []
     if live:
         tested = [a for a in db.scalars(select(Application).where(Application.status == "tested")).all()
-                  if a.job is not None and a.job.status != "not_relevant" and ok_score(a.job)]
+                  if auto_eligible(a.job, prefs)]
         tested.sort(key=lambda a: (-(a.job.score or 0), a.id))
     for app in tested[:capacity]:
         app.approved_at = _now()
         app.error = ""
-        log_event(app, "approved", "אושר אוטומטית להגשה אמיתית (נבדק קודם במצב בדיקה)")
+        log_event(app, "approved", f"{AUTO_NOTE} להגשה אמיתית (נבדק קודם במצב בדיקה)")
         db.commit()
         stats["approved"] += 1
     capacity -= stats["approved"]
@@ -181,7 +208,7 @@ def auto_apply(db: Session, llm: LLM | None) -> dict:
     queued = select(Application.job_id)
     q = select(Job).where(Job.source != "manual", func.coalesce(Job.filtered_out, "") == "", Job.status != "not_relevant",
                           Job.id.not_in(queued))
-    jobs = [j for j in db.scalars(q).all() if ok_score(j)]
+    jobs = [j for j in db.scalars(q).all() if auto_eligible(j, prefs)]
     jobs.sort(key=lambda j: (-(j.score or 0), j.id))
     new_approved = 0
     for job in jobs[:max(0, capacity)]:
@@ -195,7 +222,7 @@ def auto_apply(db: Session, llm: LLM | None) -> dict:
         if app.status != "pending":
             continue
         app.approved_at = _now()
-        log_event(app, "approved", "אושר אוטומטית (הגשה אוטומטית)")
+        log_event(app, "approved", f"{AUTO_NOTE} (הגשה אוטומטית)")
         db.commit()
         stats["approved"] += 1
         new_approved += 1
@@ -240,6 +267,11 @@ def process_approved(db: Session) -> list[int]:
                              .order_by(Application.approved_at)).first()
             if app is None:
                 break
+            auto = any(AUTO_NOTE in (h.get("note") or "") for h in (app.history or []))
+            if auto and not auto_eligible(app.job, prefs):  # filtered since it was auto-approved
+                log_event(app, "declined", "בוטל: המשרה לא עומדת יותר בסינון (למשל לא בישראל)")
+                db.commit()
+                continue
             submit(db, app)
             done.append(app.id)
         return done
@@ -364,3 +396,26 @@ def set_status(db: Session, app: Application, status: str, note: str) -> Applica
     log_event(app, status, note)
     db.commit()
     return app
+
+
+def reset_board(db: Session) -> dict:
+    """Delete every job found by scans, with its documents and its not-yet-sent application.
+
+    Kept: applications already sent (and their jobs/documents), manual jobs, sources, profile, answer bank.
+    The next scan fetches the jobs again and runs the current filters on them.
+    """
+    keep_jobs = set(db.scalars(select(Application.job_id).where(Application.status.in_(SENT_STATUSES))).all())
+    apps = db.scalars(select(Application).where(Application.status.not_in(SENT_STATUSES))).all()
+    jobs = [j for j in db.scalars(select(Job).where(Job.source != "manual")).all() if j.id not in keep_jobs]
+    job_ids = {j.id for j in jobs} | {a.job_id for a in apps if a.job_id not in keep_jobs}
+    docs = db.scalars(select(Document).where(Document.job_id.in_(job_ids))).all() if job_ids else []
+    for a in apps:
+        db.delete(a)
+    db.flush()
+    for d in docs:
+        db.delete(d)
+    db.flush()
+    for j in jobs:
+        db.delete(j)
+    db.commit()
+    return {"jobs": len(jobs), "applications": len(apps), "documents": len(docs), "kept_sent": len(keep_jobs)}

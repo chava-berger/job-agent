@@ -59,6 +59,17 @@ export default function BoardPage() {
     } catch (e) { setError((e as Error).message); }
   }
 
+  const [notice, setNotice] = useState("");
+  async function reset() {
+    if (!window.confirm("למחוק את כל המשרות בלוח ואת כל התור (כולל המסמכים שהוכנו להן)? הגשות שכבר נשלחו, המקורות והפרופיל נשמרים. אי אפשר לבטל.")) return;
+    setError(""); setNotice("");
+    try {
+      const r = await searchApi.resetBoard();
+      setNotice(`נמחקו ${r.jobs} משרות, ${r.applications} בקשות מהתור ו-${r.documents} מסמכים. ${r.kept_sent} הגשות שנשלחו נשמרו. בסריקה הבאה המשרות ייאספו מחדש עם הסינון הנוכחי.`);
+      load();
+    } catch (e) { setError((e as Error).message); }
+  }
+
   async function setStatus(job: BoardJob, status: JobStatus) {
     await searchApi.setStatus(job.id, status);
     setJobs((js) => js!.filter((j) => j.id !== job.id));
@@ -69,6 +80,7 @@ export default function BoardPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">לוח משרות</h1>
         <div className="flex gap-2">
+          <button className="btn-ghost text-red-700" disabled={scanning} onClick={reset}>איפוס הלוח והתור</button>
           <button className="btn-ghost" disabled={scanning} onClick={() => scan(true)}
                   title="מחפש ברשת לוחות משרות חדשים לפני הסריקה, גם אם החיפוש כבר רץ היום">סריקה + חיפוש מקורות ברשת</button>
           <button className="btn-primary" disabled={scanning} onClick={() => scan()}>{scanning ? "סורק..." : "סריקה עכשיו"}</button>
@@ -77,6 +89,7 @@ export default function BoardPage() {
       {live && <LiveScan run={live} />}
       {run && <ScanSummary run={run} />}
       {error && <div className="card border-red-200 bg-red-50 text-sm text-red-700">{error}</div>}
+      {notice && <div className="card border-green-200 bg-green-50 text-sm text-green-800">{notice}</div>}
 
       <div className="flex flex-wrap items-center gap-2">
         {TABS.map((t) => (

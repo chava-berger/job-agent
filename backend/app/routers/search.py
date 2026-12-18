@@ -130,6 +130,18 @@ def scan_runs(limit: int = 10, db: Session = Depends(get_db)):
 
 # ------------------------------------------------------------------ board
 
+@router.post("/board/reset")
+def reset_board(db: Session = Depends(get_db)):
+    """Delete all jobs found by scans and the approval queue. Sent applications, sources and profile stay."""
+    if _scan_lock.locked():
+        raise HTTPException(409, "סריקה רצה כרגע. נסו שוב כשתסתיים.")
+    from app.services.applications import _submit_lock
+    if _submit_lock.locked():
+        raise HTTPException(409, "יש הגשה שרצה כרגע. נסו שוב בעוד דקה.")
+    from app.services.applications import reset_board as do_reset
+    return do_reset(db)
+
+
 @router.get("/board", response_model=list[BoardJob])
 def board(status: str = "new", show_hidden: bool = False, db: Session = Depends(get_db)):
     prefs = load_preferences(db)

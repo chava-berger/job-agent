@@ -231,7 +231,8 @@ def _auto_setup(client, monkeypatch, tmp_path, calls, **prefs):
             return browser.FillResult(status="needs_input", missing=["Visa?"])
         return browser.FillResult(status="sent")
     monkeypatch.setattr(browser, "run_form", fake_run)
-    client.put("/api/preferences", json={**PREFS, **prefs})
+    # capacity tests use the fixture's "Remote" lever job; the Israel-only rule has its own test
+    client.put("/api/preferences", json={**PREFS, "israel_only": False, **prefs})
     client.post("/api/sources", json={"kind": "greenhouse", "identifier": "acme", "name": "Acme"})
     client.post("/api/sources", json={"kind": "lever", "identifier": "beta", "name": "Beta"})
 
@@ -323,3 +324,93 @@ def test_switching_to_live_sends_jobs_tested_in_dry_run(profile_client, monkeypa
     assert sorted(a["status"] for a in apps) == ["sent", "sent"]
     assert [live for _, live in calls] == [False, False, True, True]
     assert c.get("/api/applications/summary").json()["sent_today"] == 2
+
+
+
+def test_auto_apply_only_to_jobs_in_israel(profile_client, monkeypatch, tmp_path):
+    """With israel_only, auto-submission skips jobs outside Israel even at an Israeli company (Remote)."""
+    calls = []
+    _auto_setup(profile_client, monkeypatch, tmp_path, calls, auto_apply=True, israel_only=True,
+                daily_application_limit=10)
+    profile_client.post("/api/scan")
+    apps = profile_client.get("/api/applications").json() + profile_client.get("/api/applications?view=tracking").json()
+    jobs = {j["id"]: j for j in profile_client.get("/api/board?status=all&show_hidden=true").json()}
+    assert apps and all("Tel Aviv" in jobs[a["job_id"]]["location"] for a in apps)
+    assert not any("lever" in u for u in calls)  # the Remote job was not submitted
+
+
+def test_concurrent_auto_apply_does_not_duplicate(profile_client, monkeypatch, tmp_path):
+    """A scan's auto-apply and the 15-minute job used to race: UNIQUE constraint failed: application.job_id."""
+    import threading
+
+    from app.db import SessionLocal
+    from app.services import applications as svc
+    calls = []
+    _auto_setup(profile_client, monkeypatch, tmp_path, calls, daily_application_limit=10)
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "submit_mode", "dry_run")
+    profile_client.post("/api/scan")  # auto_apply off: jobs found, nothing queued
+    prefs = profile_client.get("/api/preferences").json()
+    profile_client.put("/api/preferences", json={**prefs, "auto_apply": True})
+    errors, results = [], []
+    barrier = threading.Barrier(4)
+
+    def run():
+        barrier.wait()
+        try:
+            with SessionLocal() as db:
+                results.append(svc.auto_apply(db, None))
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert errors == [] and all(r["error"] == "" for r in results)
+    assert sum(r["approved"] for r in results) == 2
+    with SessionLocal() as db:
+        from app.models import Application
+        assert db.query(Application).count() == 2
+
+
+def test_enqueue_handles_unique_race(profile_client, monkeypatch, tmp_path):
+    from app.db import SessionLocal
+    from app.models import Application, Job
+    from app.services import applications as svc
+    calls = []
+    _auto_setup(profile_client, monkeypatch, tmp_path, calls)
+    profile_client.post("/api/scan")
+    with SessionLocal() as db, SessionLocal() as other:
+        job = db.query(Job).filter(Job.filtered_out == "").first()
+        first = svc.enqueue(other, other.get(Job, job.id), None)  # another thread wins the race...
+        real_scalars = db.scalars
+        calls_n = {"n": 0}
+
+        def blind_scalars(stmt, *a, **kw):  # ...after this session already checked "no application yet"
+            calls_n["n"] += 1
+            if calls_n["n"] == 1:
+                return real_scalars(stmt.where(Application.id < 0), *a, **kw)
+            return real_scalars(stmt, *a, **kw)
+        monkeypatch.setattr(db, "scalars", blind_scalars)
+        second = svc.enqueue(db, job, None)
+        assert second.id == first.id
+
+
+def test_reset_board_keeps_sent(profile_client, monkeypatch, tmp_path):
+    calls = []
+    c = profile_client
+    _auto_setup(c, monkeypatch, tmp_path, calls, auto_apply=True, daily_application_limit=10)
+    c.post("/api/scan")
+    before = c.get("/api/applications?view=tracking").json()
+    sent = [a for a in before if a["status"] == "sent"]
+    assert sent and c.get("/api/applications").json()
+    r = c.post("/api/board/reset").json()
+    assert r["jobs"] > 0 and r["kept_sent"] == len(sent)
+    assert c.get("/api/board?status=all&show_hidden=true").json() == [] or \
+        all(j["application_status"] == "sent" for j in c.get("/api/board?status=all&show_hidden=true").json())
+    apps = c.get("/api/applications").json()
+    assert {a["id"] for a in apps} == {a["id"] for a in sent}  # the queue is empty, sent ones remain
+    assert c.get("/api/sources").json()  # sources and profile stay
+    assert c.get("/api/profile").status_code == 200
+    # a new scan works and doesn't crash on the reset state
+    assert c.post("/api/scan").status_code == 202
+    assert c.get("/api/scan/runs").json()[0]["errors"] == []
