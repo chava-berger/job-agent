@@ -121,6 +121,7 @@ export const searchApi = {
   testSource: (id: number) => request<{ count: number; sample: string[] }>(`/api/sources/${id}/test`, { method: "POST" }),
   startScan: (discoverNow = false) => request<{ status: string }>(`/api/scan?discover_now=${discoverNow}`, { method: "POST" }),
   scanRuns: () => request<ScanRun[]>("/api/scan/runs"),
+  resetBoard: () => request<{ jobs: number; applications: number; documents: number; kept_sent: number }>("/api/board/reset", { method: "POST" }),
   board: (status: JobStatus | "all", showHidden: boolean) => request<BoardJob[]>(`/api/board?status=${status}&show_hidden=${showHidden}`),
   setStatus: (jobId: number, status: JobStatus) => request<JobOut>(`/api/jobs/${jobId}/status`, json("PATCH", { status })),
   sendDigest: () => request<NotificationOut>("/api/digest", { method: "POST" }),

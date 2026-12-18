@@ -17,7 +17,6 @@ from app.services import connectors
 from app.services.connectors import CONNECTORS, ConnectorError, Fetch, RawJob
 from app.services.discovery import run_discovery
 from app.services.documents import create_cover_letter, create_resume
-from app.services.company_catalog import CATALOG
 from app.services.search import ISRAEL_REASON, hard_filter, in_israel, score_heuristic, score_with_ai
 from app.services.textutil import detect_language, normalize
 
@@ -35,11 +34,10 @@ def load_preferences(db: Session) -> SearchPreferences:
 
 
 def israeli_sources(db: Session) -> set[int]:
-    """Sources that count as Israeli companies: in the built-in catalog of Israeli companies, or with at least
-    one job located in Israel (an Israeli office). Their jobs abroad or "Remote" are kept."""
-    catalog = {normalize(e["name"]) for e in CATALOG}
-    out = {s.id for s in db.scalars(select(JobSource)).all()
-           if s.origin == "catalog" or normalize(s.name) in catalog}
+    """Sources that count as Israeli companies: boards with at least one job located in Israel. Their jobs
+    abroad or "Remote" are kept on the board. (Catalog membership alone isn't enough: a board id guessed
+    from a name can belong to an unrelated company abroad.)"""
+    out: set[int] = set()
     for sid, loc in db.execute(select(Job.source_id, Job.location).where(Job.source_id.is_not(None))).all():
         if sid not in out and in_israel(loc):
             out.add(sid)
@@ -47,9 +45,10 @@ def israeli_sources(db: Session) -> set[int]:
 
 
 def refilter_israel(db: Session, prefs: SearchPreferences, israeli: set[int], skip: set[int] = frozenset()) -> int:
-    """Apply (or lift) the Israel-only rule to jobs already on the board. Jobs with an application are left."""
-    applied = select(Application.job_id)
-    jobs = db.scalars(select(Job).where(Job.source_id.is_not(None), Job.id.not_in(applied),
+    """Apply (or lift) the Israel-only rule to jobs already on the board. Jobs already sent are left."""
+    sent = select(Application.job_id).where(Application.status.in_(
+        ("sent", "viewed", "interview", "rejected", "offer", "withdrawn", "submitting")))
+    jobs = db.scalars(select(Job).where(Job.source_id.is_not(None), Job.id.not_in(sent),
                                         func.coalesce(Job.filtered_out, "").in_(("", ISRAEL_REASON)))).all()
     changed = 0
     for job in jobs:
