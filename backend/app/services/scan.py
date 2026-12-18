@@ -6,18 +6,19 @@ import logging
 import threading
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.llm import LLM, LLMError
-from app.models import Job, JobSource, Preferences, Profile, ScanRun
+from app.models import Application, Job, JobSource, Preferences, Profile, ScanRun
 from app.schemas import ProfileData, SearchPreferences
 from app.services import connectors
 from app.services.connectors import CONNECTORS, ConnectorError, Fetch, RawJob
 from app.services.discovery import run_discovery
 from app.services.documents import create_cover_letter, create_resume
-from app.services.search import hard_filter, score_heuristic, score_with_ai
+from app.services.company_catalog import CATALOG
+from app.services.search import ISRAEL_REASON, hard_filter, in_israel, score_heuristic, score_with_ai
 from app.services.textutil import detect_language, normalize
 
 log = logging.getLogger(__name__)
@@ -31,6 +32,36 @@ class ScanInProgress(RuntimeError):
 def load_preferences(db: Session) -> SearchPreferences:
     row = db.get(Preferences, 1)
     return SearchPreferences.model_validate(row.data) if row else SearchPreferences()
+
+
+def israeli_sources(db: Session) -> set[int]:
+    """Sources that count as Israeli companies: in the built-in catalog of Israeli companies, or with at least
+    one job located in Israel (an Israeli office). Their jobs abroad or "Remote" are kept."""
+    catalog = {normalize(e["name"]) for e in CATALOG}
+    out = {s.id for s in db.scalars(select(JobSource)).all()
+           if s.origin == "catalog" or normalize(s.name) in catalog}
+    for sid, loc in db.execute(select(Job.source_id, Job.location).where(Job.source_id.is_not(None))).all():
+        if sid not in out and in_israel(loc):
+            out.add(sid)
+    return out
+
+
+def refilter_israel(db: Session, prefs: SearchPreferences, israeli: set[int], skip: set[int] = frozenset()) -> int:
+    """Apply (or lift) the Israel-only rule to jobs already on the board. Jobs with an application are left."""
+    applied = select(Application.job_id)
+    jobs = db.scalars(select(Job).where(Job.source_id.is_not(None), Job.id.not_in(applied),
+                                        func.coalesce(Job.filtered_out, "").in_(("", ISRAEL_REASON)))).all()
+    changed = 0
+    for job in jobs:
+        if job.id in skip:
+            continue
+        fails = prefs.israel_only and job.source_id not in israeli and not in_israel(job.location)
+        new = ISRAEL_REASON if fails else ""
+        if (job.filtered_out or "") != new:
+            job.filtered_out = new
+            changed += 1
+    db.commit()
+    return changed
 
 
 def dedupe_key(company: str, title: str, location: str) -> str:
@@ -151,9 +182,11 @@ def _run(db: Session, run: ScanRun, llm: LLM | None, get: Fetch, discovery_kw: d
     stats["new"] = len(new_jobs)
     progress("score")
 
+    israeli = israeli_sources(db)
+    stats["israel_refiltered"] = refilter_israel(db, prefs, israeli, skip={j.id for j, _ in new_jobs})
     passed: list[Job] = []
     for job, raw in new_jobs:
-        reason = hard_filter(job, prefs, raw.extra.get("salary_currency"))
+        reason = hard_filter(job, prefs, raw.extra.get("salary_currency"), israeli_company=job.source_id in israeli)
         if reason:
             job.filtered_out = reason
             stats["filtered"] += 1

@@ -145,3 +145,46 @@ def test_unexpected_error_does_not_stop_scan(profile_client, monkeypatch):
     per = {d["name"]: d for d in run["stats"]["per_source"]}
     assert per["Acme"]["fetched"] > 0 and per["Acme"]["error"] == "" and per["Beta"]["error"]
     assert run["stats"]["visible"] + run["stats"]["low_score"] + run["stats"]["filtered"] == run["stats"]["new"]
+
+
+def test_in_israel():
+    from app.services.search import in_israel
+    for loc in ["Tel Aviv, Israel", "תל אביב", "Herzliya", "Remote - Israel", "בני ברק", "Petah Tikva, IL"]:
+        assert in_israel(loc), loc
+    for loc in ["Chicago, IL", "London", "Remote", "", "Lodz, Poland", "New York"]:
+        assert not in_israel(loc), loc
+
+
+def test_israel_only_filter(profile_client, monkeypatch):
+    abroad = {"jobs": [
+        {"id": 1, "title": "Backend Developer", "location": {"name": "Berlin, Germany"}, "content": "Python",
+         "absolute_url": "https://x/1"},
+        {"id": 2, "title": "Backend Engineer", "location": {"name": "Remote"}, "content": "Python",
+         "absolute_url": "https://x/2"}]}
+    israeli_with_remote = {"jobs": [
+        {"id": 3, "title": "Backend Developer", "location": {"name": "Tel Aviv"}, "content": "Python",
+         "absolute_url": "https://y/3"},
+        {"id": 4, "title": "Backend Engineer", "location": {"name": "Remote, Europe"}, "content": "Python",
+         "absolute_url": "https://y/4"}]}
+
+    def get(url, params):
+        return abroad if "/foreignco/" in url else israeli_with_remote
+    monkeypatch.setattr(connectors, "http_get_json", get)
+    c = profile_client
+    prefs = {"roles": ["Backend"], "min_score": 0, "work_modes": [], "locations": []}
+    c.put("/api/preferences", json=prefs)
+    c.post("/api/sources", json={"kind": "greenhouse", "identifier": "foreignco", "name": "ForeignCo"})
+    c.post("/api/sources", json={"kind": "greenhouse", "identifier": "ilco", "name": "ILCo"})
+    c.post("/api/scan")
+    board = c.get("/api/board").json()
+    assert sorted((j["company"], j["location"]) for j in board) == [("ILCo", "Remote, Europe"), ("ILCo", "Tel Aviv")]
+    hidden = [j for j in c.get("/api/board?show_hidden=true").json() if j["company"] == "ForeignCo"]
+    assert len(hidden) == 2 and all("ישראל" in j["filtered_out"] for j in hidden)
+
+    # turning the rule off brings existing jobs back on the next scan, and on again hides them
+    c.put("/api/preferences", json={**prefs, "israel_only": False})
+    c.post("/api/scan")
+    assert len(c.get("/api/board").json()) == 4
+    c.put("/api/preferences", json=prefs)
+    c.post("/api/scan")
+    assert len(c.get("/api/board").json()) == 2

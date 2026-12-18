@@ -20,8 +20,20 @@ CITY_ALIASES = [
     ["modiin", "modi'in", "מודיעין"], ["rehovot", "רחובות"], ["netanya", "נתניה"], ["raanana", "ra'anana", "רעננה"],
     ["beer sheva", "be'er sheva", "beersheba", "באר שבע"], ["holon", "חולון"], ["rishon lezion", "ראשון לציון"],
     ["kfar saba", "כפר סבא"], ["hod hasharon", "הוד השרון"], ["yokneam", "יקנעם"], ["caesarea", "קיסריה"],
-    ["lod", "לוד"], ["airport city", "איירפורט סיטי"], ["israel", "ישראל", "il"],
+    ["lod", "לוד"], ["airport city", "איירפורט סיטי"], ["ashdod", "אשדוד"], ["ashkelon", "אשקלון"],
+    ["yavne", "יבנה"], ["or yehuda", "אור יהודה"], ["rosh haayin", "rosh ha'ayin", "ראש העין"],
+    ["kiryat gat", "קרית גת", "קריית גת"], ["nazareth", "נצרת"], ["karmiel", "כרמיאל"], ["eilat", "אילת"],
+    ["givatayim", "גבעתיים"], ["bat yam", "בת ים"], ["kfar yona", "כפר יונה"], ["migdal haemek", "מגדל העמק"],
+    ["israel", "ישראל", "il"],
 ]
+# "il" is left out: as a word it is also the Illinois abbreviation ("Chicago, IL").
+ISRAEL_PLACES = [a for group in CITY_ALIASES for a in group if a != "il"]
+ISRAEL_REASON = "לא בישראל ולא בחברה ישראלית"
+
+
+def in_israel(location: str | None) -> bool:
+    loc = normalize(location or "")
+    return bool(loc) and any(term_in_text(a, loc) for a in ISRAEL_PLACES)
 LABELS = {"remote": "מהבית", "hybrid": "היברידי", "onsite": "מהמשרד", "full_time": "משרה מלאה",
           "part_time": "משרה חלקית", "contract": "פרילנס/חוזה", "internship": "סטודנט/התמחות", "temporary": "זמנית",
           "entry": "ללא ניסיון", "junior": "ג'וניור", "mid": "ביניים", "senior": "בכיר", "lead": "ראש צוות",
@@ -50,8 +62,11 @@ def role_matches(title: str, roles: list[str]) -> str | None:
     return None
 
 
-def hard_filter(job: Job, prefs: SearchPreferences, salary_currency: str | None = None) -> str:
+def hard_filter(job: Job, prefs: SearchPreferences, salary_currency: str | None = None,
+                israeli_company: bool = True) -> str:
     """Return the reason the job is excluded, or "" if it passes."""
+    if prefs.israel_only and not israeli_company and not in_israel(job.location):
+        return ISRAEL_REASON
     if prefs.exclude_companies and _company_in(job.company, prefs.exclude_companies):
         return "חברה ברשימת החסימה"
     if prefs.include_companies and not _company_in(job.company, prefs.include_companies):
