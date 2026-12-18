@@ -17,11 +17,11 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.config import get_settings
 from app.llm import LLM, build_llm
-from app.models import AnswerBank, Application, Document, Job, Profile
+from app.models import AnswerBank, Application, Document, Job, MatchReport, Notification, Profile, ScanRun, SentHistory
 from app.schemas import ProfileData
 from app.services import export
 from app.services.applying import browser
@@ -97,8 +97,22 @@ def _today_start() -> datetime:
 
 
 def sent_today(db: Session) -> int:
-    return db.scalar(select(func.count()).select_from(Application)
+    live = db.scalar(select(func.count()).select_from(Application)
                      .where(Application.submitted_at >= _today_start(), Application.mode == "live")) or 0
+    history = db.scalar(select(func.count()).select_from(SentHistory)
+                        .where(SentHistory.submitted_at >= _today_start())) or 0
+    return live + history  # sent before a full reset still count toward today's limit
+
+
+def sent_before(db: Session, job: Job) -> bool:
+    """True if this job got a real application before the last full reset."""
+    conds = [SentHistory.dedupe_key == job.dedupe_key] if job.dedupe_key else []
+    if job.url:
+        conds.append(SentHistory.url == job.url)
+    if not conds:
+        return False
+    from sqlalchemy import or_
+    return db.scalar(select(func.count()).select_from(SentHistory).where(or_(*conds))) > 0
 
 
 def approved_today(db: Session) -> int:
@@ -168,6 +182,8 @@ def auto_eligible(job: Job, prefs) -> bool:
     if job is None or job.status == "not_relevant" or (job.filtered_out or ""):
         return False
     if prefs.israel_only and not in_israel(job.location):
+        return False
+    if (db := object_session(job)) is not None and sent_before(db, job):
         return False
     return prefs.auto_apply_min_score is None or (job.score or 0) >= prefs.auto_apply_min_score
 
@@ -399,23 +415,35 @@ def set_status(db: Session, app: Application, status: str, note: str) -> Applica
 
 
 def reset_board(db: Session) -> dict:
-    """Delete every job found by scans, with its documents and its not-yet-sent application.
+    """Start over: delete every job (scanned and manual), every application, their documents, scan history and digests.
 
-    Kept: applications already sent (and their jobs/documents), manual jobs, sources, profile, answer bank.
-    The next scan fetches the jobs again and runs the current filters on them.
+    Kept: profile, preferences, sources, answer bank. Jobs that already got a real application are written to
+    SentHistory first, so the next scan never applies to them again.
     """
-    keep_jobs = set(db.scalars(select(Application.job_id).where(Application.status.in_(SENT_STATUSES))).all())
-    apps = db.scalars(select(Application).where(Application.status.not_in(SENT_STATUSES))).all()
-    jobs = [j for j in db.scalars(select(Job).where(Job.source != "manual")).all() if j.id not in keep_jobs]
-    job_ids = {j.id for j in jobs} | {a.job_id for a in apps if a.job_id not in keep_jobs}
-    docs = db.scalars(select(Document).where(Document.job_id.in_(job_ids))).all() if job_ids else []
+    apps = db.scalars(select(Application)).all()
+    kept_sent = 0
+    for a in apps:
+        if a.status in SENT_STATUSES and a.job is not None:
+            db.add(SentHistory(dedupe_key=a.job.dedupe_key or "", url=a.job.url or "", company=a.job.company,
+                               title=a.job.title, status=a.status, submitted_at=a.submitted_at))
+            kept_sent += 1
     for a in apps:
         db.delete(a)
     db.flush()
+    docs = db.scalars(select(Document).where(Document.job_id.is_not(None))).all()
     for d in docs:
         db.delete(d)
     db.flush()
+    for m in db.scalars(select(MatchReport)).all():
+        db.delete(m)
+    jobs = db.scalars(select(Job)).all()
     for j in jobs:
         db.delete(j)
+    runs = db.scalars(select(ScanRun)).all()
+    for r in runs:
+        db.delete(r)
+    for n in db.scalars(select(Notification)).all():
+        db.delete(n)
     db.commit()
-    return {"jobs": len(jobs), "applications": len(apps), "documents": len(docs), "kept_sent": len(keep_jobs)}
+    return {"jobs": len(jobs), "applications": len(apps), "documents": len(docs), "scans": len(runs),
+            "kept_sent": kept_sent}

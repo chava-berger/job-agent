@@ -395,22 +395,35 @@ def test_enqueue_handles_unique_race(profile_client, monkeypatch, tmp_path):
         assert second.id == first.id
 
 
-def test_reset_board_keeps_sent(profile_client, monkeypatch, tmp_path):
+def test_reset_deletes_everything_and_never_resubmits(profile_client, monkeypatch, tmp_path):
     calls = []
     c = profile_client
     _auto_setup(c, monkeypatch, tmp_path, calls, auto_apply=True, daily_application_limit=10)
+    assert c.post("/api/jobs", json={"title": "ידנית", "company": "X", "description": "משרה שהוספתי ידנית. " * 10}).status_code == 201
     c.post("/api/scan")
-    before = c.get("/api/applications?view=tracking").json()
-    sent = [a for a in before if a["status"] == "sent"]
+    sent = [a for a in c.get("/api/applications?view=tracking").json() if a["status"] == "sent"]
     assert sent and c.get("/api/applications").json()
+    sent_job_ids = {a["job_id"] for a in sent}
+    sent_urls = {j["url"] for j in c.get("/api/board?status=all&show_hidden=true").json() if j["id"] in sent_job_ids}
+    n_calls = len(calls)
+
     r = c.post("/api/board/reset").json()
-    assert r["jobs"] > 0 and r["kept_sent"] == len(sent)
-    assert c.get("/api/board?status=all&show_hidden=true").json() == [] or \
-        all(j["application_status"] == "sent" for j in c.get("/api/board?status=all&show_hidden=true").json())
-    apps = c.get("/api/applications").json()
-    assert {a["id"] for a in apps} == {a["id"] for a in sent}  # the queue is empty, sent ones remain
+    assert r["jobs"] > 0 and r["kept_sent"] == len(sent) and r["scans"] >= 1
+    assert c.get("/api/board?status=all&show_hidden=true").json() == []
+    assert c.get("/api/applications").json() == []
+    assert c.get("/api/applications?view=tracking").json() == []
+    assert c.get("/api/scan/runs").json() == []
+    assert c.get("/api/jobs").json() == []  # manual jobs too
     assert c.get("/api/sources").json()  # sources and profile stay
     assert c.get("/api/profile").status_code == 200
-    # a new scan works and doesn't crash on the reset state
+
+    # a fresh scan works, brings the jobs back, and never applies twice to a job that was already sent
     assert c.post("/api/scan").status_code == 202
     assert c.get("/api/scan/runs").json()[0]["errors"] == []
+    board = c.get("/api/board?status=all&show_hidden=true").json()
+    assert board
+    again = [j for j in board if j["url"] in sent_urls]
+    assert again and all(j["application_status"] == "sent_before" for j in again)
+    queued_urls = {j["url"] for j in board if j["application_status"] not in ("", "sent_before")}
+    assert not (queued_urls & sent_urls)
+    assert not (set(calls[n_calls:]) & sent_urls)  # no second submission
