@@ -61,12 +61,16 @@ export default function BoardPage() {
 
   const [notice, setNotice] = useState("");
   async function reset() {
-    if (!window.confirm("למחוק את כל המשרות בלוח ואת כל התור (כולל המסמכים שהוכנו להן)? הגשות שכבר נשלחו, המקורות והפרופיל נשמרים. אי אפשר לבטל.")) return;
+    if (!window.confirm("למחוק את כל המשרות מכל המקומות (לוח, תור, מעקב הגשות, מסמכים והיסטוריית סריקות) ולהתחיל סריקה חדשה מאפס? המקורות, הפרופיל ומאגר התשובות נשמרים. אי אפשר לבטל.")) return;
     setError(""); setNotice("");
     try {
       const r = await searchApi.resetBoard();
-      setNotice(`נמחקו ${r.jobs} משרות, ${r.applications} בקשות מהתור ו-${r.documents} מסמכים. ${r.kept_sent} הגשות שנשלחו נשמרו. בסריקה הבאה המשרות ייאספו מחדש עם הסינון הנוכחי.`);
+      setNotice(`נמחקו ${r.jobs} משרות, ${r.applications} בקשות ו-${r.documents} מסמכים.` +
+        (r.kept_sent ? ` ${r.kept_sent} משרות שכבר הוגשו אליהן נשמרו ברשימה פנימית כדי שלא יוגשו שוב.` : "") +
+        " סריקה חדשה התחילה.");
+      setRun(null);
       load();
+      await scan();
     } catch (e) { setError((e as Error).message); }
   }
 
@@ -80,7 +84,7 @@ export default function BoardPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold">לוח משרות</h1>
         <div className="flex gap-2">
-          <button className="btn-ghost text-red-700" disabled={scanning} onClick={reset}>איפוס הלוח והתור</button>
+          <button className="btn-ghost text-red-700" disabled={scanning} onClick={reset}>מחיקת הכול וסריקה מאפס</button>
           <button className="btn-ghost" disabled={scanning} onClick={() => scan(true)}
                   title="מחפש ברשת לוחות משרות חדשים לפני הסריקה, גם אם החיפוש כבר רץ היום">סריקה + חיפוש מקורות ברשת</button>
           <button className="btn-primary" disabled={scanning} onClick={() => scan()}>{scanning ? "סורק..." : "סריקה עכשיו"}</button>
@@ -214,7 +218,7 @@ function JobRow({ job, onStatus }: { job: BoardJob; onStatus: (s: JobStatus) => 
           </div>
           {job.filtered_out && <div className="mt-1 text-xs text-red-600">סונן: {job.filtered_out}</div>}
           {job.application_status && (
-            <span className="chip mt-1 bg-blue-50 text-blue-800">בקשה: {APP_STATUS_LABEL[job.application_status]}</span>
+            <span className="chip mt-1 bg-blue-50 text-blue-800">{job.application_status === "sent_before" ? "כבר הוגש בעבר" : `בקשה: ${APP_STATUS_LABEL[job.application_status as keyof typeof APP_STATUS_LABEL]}`}</span>
           )}
           <div className="mt-2 grid gap-1 text-xs md:grid-cols-2">
             <ul className="space-y-0.5 text-green-800">{job.pros.map((p) => <li key={p}>+ {p}</li>)}</ul>

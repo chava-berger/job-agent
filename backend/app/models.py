@@ -209,3 +209,17 @@ class DiscoveryProbe(Base):
     kind: Mapped[str] = mapped_column(String(16), default="")
     identifier: Mapped[str] = mapped_column(String(255), default="")
     checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SentHistory(Base):
+    """Jobs that already got a real application, kept after a full reset so they are never applied to twice."""
+
+    __tablename__ = "sent_history"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    dedupe_key: Mapped[str] = mapped_column(String(512), default="", index=True)
+    url: Mapped[str] = mapped_column(String(1024), default="")
+    company: Mapped[str] = mapped_column(String(255), default="")
+    title: Mapped[str] = mapped_column(String(255), default="")
+    status: Mapped[str] = mapped_column(String(16), default="sent")
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

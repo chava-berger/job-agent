@@ -94,7 +94,7 @@ export interface BoardJob {
   id: number; title: string; company: string; url: string; location: string; work_mode: string;
   employment_type: string; source: string; posted_at: string | null; created_at: string; status: JobStatus;
   score: number | null; pros: string[]; cons: string[]; score_method: string; filtered_out: string; document_ids: number[];
-  application_status: AppStatus | "";
+  application_status: AppStatus | "sent_before" | "";
 }
 export interface ScanSourceDetail { name: string; kind: string; fetched: number; new: number; duplicates: number; error: string }
 export interface ScanStats {
@@ -121,7 +121,7 @@ export const searchApi = {
   testSource: (id: number) => request<{ count: number; sample: string[] }>(`/api/sources/${id}/test`, { method: "POST" }),
   startScan: (discoverNow = false) => request<{ status: string }>(`/api/scan?discover_now=${discoverNow}`, { method: "POST" }),
   scanRuns: () => request<ScanRun[]>("/api/scan/runs"),
-  resetBoard: () => request<{ jobs: number; applications: number; documents: number; kept_sent: number }>("/api/board/reset", { method: "POST" }),
+  resetBoard: () => request<{ jobs: number; applications: number; documents: number; scans: number; kept_sent: number }>("/api/board/reset", { method: "POST" }),
   board: (status: JobStatus | "all", showHidden: boolean) => request<BoardJob[]>(`/api/board?status=${status}&show_hidden=${showHidden}`),
   setStatus: (jobId: number, status: JobStatus) => request<JobOut>(`/api/jobs/${jobId}/status`, json("PATCH", { status })),
   sendDigest: () => request<NotificationOut>("/api/digest", { method: "POST" }),
