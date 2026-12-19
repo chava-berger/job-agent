@@ -17,7 +17,7 @@ from app.services import connectors
 from app.services.connectors import CONNECTORS, ConnectorError, Fetch, RawJob
 from app.services.discovery import run_discovery
 from app.services.documents import create_cover_letter, create_resume
-from app.services.search import ISRAEL_REASON, hard_filter, in_israel, score_heuristic, score_with_ai
+from app.services.search import ISRAEL_REASON, OLD_ISRAEL_REASONS, hard_filter, in_israel, score_heuristic, score_with_ai
 from app.services.textutil import detect_language, normalize
 
 log = logging.getLogger(__name__)
@@ -33,28 +33,18 @@ def load_preferences(db: Session) -> SearchPreferences:
     return SearchPreferences.model_validate(row.data) if row else SearchPreferences()
 
 
-def israeli_sources(db: Session) -> set[int]:
-    """Sources that count as Israeli companies: boards with at least one job located in Israel. Their jobs
-    abroad or "Remote" are kept on the board. (Catalog membership alone isn't enough: a board id guessed
-    from a name can belong to an unrelated company abroad.)"""
-    out: set[int] = set()
-    for sid, loc in db.execute(select(Job.source_id, Job.location).where(Job.source_id.is_not(None))).all():
-        if sid not in out and in_israel(loc):
-            out.add(sid)
-    return out
-
-
-def refilter_israel(db: Session, prefs: SearchPreferences, israeli: set[int], skip: set[int] = frozenset()) -> int:
-    """Apply (or lift) the Israel-only rule to jobs already on the board. Jobs already sent are left."""
+def refilter_israel(db: Session, prefs: SearchPreferences, skip: set[int] = frozenset()) -> int:
+    """Apply (or lift) the Israel-only rule to jobs already on the board: only jobs located in Israel stay,
+    whatever the company. Jobs already sent are left."""
     sent = select(Application.job_id).where(Application.status.in_(
         ("sent", "viewed", "interview", "rejected", "offer", "withdrawn", "submitting", "unconfirmed")))
     jobs = db.scalars(select(Job).where(Job.source_id.is_not(None), Job.id.not_in(sent),
-                                        func.coalesce(Job.filtered_out, "").in_(("", ISRAEL_REASON)))).all()
+                                        func.coalesce(Job.filtered_out, "").in_(("", ISRAEL_REASON, *OLD_ISRAEL_REASONS)))).all()
     changed = 0
     for job in jobs:
         if job.id in skip:
             continue
-        fails = prefs.israel_only and job.source_id not in israeli and not in_israel(job.location)
+        fails = prefs.israel_only and not in_israel(job.location)
         new = ISRAEL_REASON if fails else ""
         if (job.filtered_out or "") != new:
             job.filtered_out = new
@@ -181,11 +171,10 @@ def _run(db: Session, run: ScanRun, llm: LLM | None, get: Fetch, discovery_kw: d
     stats["new"] = len(new_jobs)
     progress("score")
 
-    israeli = israeli_sources(db)
-    stats["israel_refiltered"] = refilter_israel(db, prefs, israeli, skip={j.id for j, _ in new_jobs})
+    stats["israel_refiltered"] = refilter_israel(db, prefs, skip={j.id for j, _ in new_jobs})
     passed: list[Job] = []
     for job, raw in new_jobs:
-        reason = hard_filter(job, prefs, raw.extra.get("salary_currency"), israeli_company=job.source_id in israeli)
+        reason = hard_filter(job, prefs, raw.extra.get("salary_currency"))
         if reason:
             job.filtered_out = reason
             stats["filtered"] += 1

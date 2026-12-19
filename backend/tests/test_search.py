@@ -6,7 +6,8 @@ from app.services.search import hard_filter
 from tests import fixtures_sources as fx
 
 PREFS = {"roles": ["Backend", "מפתח Backend"], "locations": ["Tel Aviv", "ירושלים"],
-         "work_modes": ["remote", "hybrid", "onsite"], "exclude_companies": ["Delta"], "min_score": 0}
+         "work_modes": ["remote", "hybrid", "onsite"], "exclude_companies": ["Delta"], "min_score": 0,
+         "israel_only": False}  # the fixtures include a "Remote" job; the Israel rule has its own tests
 
 
 def test_connectors_parse():
@@ -36,6 +37,10 @@ def test_hard_filter():
     assert "שכר" in hard_filter(_job(salary_max=18000), p)
     assert hard_filter(_job(salary_max=18000), p, salary_currency="USD") == ""  # can't compare currencies
     assert "סוג משרה" in hard_filter(_job(employment_type="part_time"), p)
+    strict = SearchPreferences(**{**PREFS, "israel_only": True})
+    assert "ישראל" in hard_filter(_job(location="Remote, US", work_mode="remote"), strict)
+    assert "ישראל" in hard_filter(_job(location="London, UK"), strict)
+    assert hard_filter(_job(location="Remote - Israel", work_mode="remote"), strict) == ""
 
 
 def _setup(client, monkeypatch):
@@ -177,9 +182,10 @@ def test_israel_only_filter(profile_client, monkeypatch):
     c.post("/api/sources", json={"kind": "greenhouse", "identifier": "ilco", "name": "ILCo"})
     c.post("/api/scan")
     board = c.get("/api/board").json()
-    assert sorted((j["company"], j["location"]) for j in board) == [("ILCo", "Remote, Europe"), ("ILCo", "Tel Aviv")]
-    hidden = [j for j in c.get("/api/board?show_hidden=true").json() if j["company"] == "ForeignCo"]
-    assert len(hidden) == 2 and all("ישראל" in j["filtered_out"] for j in hidden)
+    assert [(j["company"], j["location"]) for j in board] == [("ILCo", "Tel Aviv")]
+    hidden = [j for j in c.get("/api/board?show_hidden=true").json() if j["filtered_out"]]
+    # jobs abroad are hidden even at a company that also hires in Israel
+    assert len(hidden) == 3 and all("ישראל" in j["filtered_out"] for j in hidden)
 
     # turning the rule off brings existing jobs back on the next scan, and on again hides them
     c.put("/api/preferences", json={**prefs, "israel_only": False})
@@ -187,7 +193,7 @@ def test_israel_only_filter(profile_client, monkeypatch):
     assert len(c.get("/api/board").json()) == 4
     c.put("/api/preferences", json=prefs)
     c.post("/api/scan")
-    assert len(c.get("/api/board").json()) == 2
+    assert len(c.get("/api/board").json()) == 1
 
 
 def test_source_identifier_is_validated(client):

@@ -151,7 +151,7 @@ class SearchPreferences(BaseModel):
                                                  description="Prepare resume + letter automatically above this score")
     auto_documents_tone: Tone = "professional"
     digest_enabled: bool = True
-    israel_only: bool = True  # keep only jobs located in Israel or at an Israeli company
+    israel_only: bool = True  # keep only jobs located in Israel
     discover_catalog: bool = True  # find boards of known companies automatically
     discover_web: bool = True  # Gemini + Google Search for boards matching the roles
 
