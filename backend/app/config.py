@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     llm_writing_model: str = "claude-sonnet-5-5"
     llm_scoring_model: str = "claude-haiku-5-5"
 
+    llm_timeout_seconds: int = 120  # per AI request; a stuck request must not block scans forever
+
     gemini_api_key: str = ""
     gemini_writing_model: str = "gemini-3.6-flash"
     gemini_scoring_model: str = "gemini-3.6-flash"

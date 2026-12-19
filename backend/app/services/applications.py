@@ -31,6 +31,7 @@ from app.services.applying.fields import FillContext, question_key
 from app.services.documents import create_cover_letter, create_resume, job_keywords
 from app.services.scan import load_preferences
 from app.services.search import in_israel
+from app.services.textutil import normalize
 
 log = logging.getLogger(__name__)
 _submit_lock = threading.Lock()
@@ -119,6 +120,32 @@ def sent_before(db: Session, job: Job) -> bool:
     return db.scalar(select(func.count()).select_from(SentHistory).where(or_(*conds))) > 0
 
 
+def role_key(company: str, title: str) -> str:
+    """Company + title without the location: one role posted in several cities is still one role."""
+    return f"{normalize(company or '')}|{normalize(title or '')}"
+
+
+def same_role_applied(db: Session, job: Job) -> bool:
+    """True if another job for the same company + title was already handled, or was sent before the last reset.
+
+    For a job with no application yet, any other application counts (declined too: the user already decided
+    about this role). For a job that has its own application (an approved or tested one about to be sent),
+    only another one that is sent, may have been sent, or is about to be sent counts, so that of two
+    duplicates exactly one goes out.
+    """
+    key = role_key(job.company, job.title)
+    q = (select(Job.id, Job.company, Job.title).join(Application, Application.job_id == Job.id)
+         .where(Job.id != job.id))
+    has_own = db.scalar(select(func.count()).select_from(Application).where(Application.job_id == job.id))
+    if has_own:
+        q = q.where(Application.status.in_((*MAYBE_SENT, "approved", "submitting")))
+    rows = db.execute(q).all()
+    if any(role_key(c, t) == key for _, c, t in rows):
+        return True
+    hist = db.execute(select(SentHistory.company, SentHistory.title)).all()
+    return any(role_key(c, t) == key for c, t in hist)
+
+
 def approved_today(db: Session) -> int:
     """Applications approved today in any mode (dry_run included), whatever happened to them after."""
     return db.scalar(select(func.count()).select_from(Application)
@@ -197,7 +224,7 @@ def auto_eligible(job: Job, prefs) -> bool:
         return False
     if prefs.israel_only and not in_israel(job.location):
         return False
-    if (db := object_session(job)) is not None and sent_before(db, job):
+    if (db := object_session(job)) is not None and (sent_before(db, job) or same_role_applied(db, job)):
         return False
     return prefs.auto_apply_min_score is None or (job.score or 0) >= prefs.auto_apply_min_score
 
@@ -227,7 +254,11 @@ def _auto_apply(db: Session, llm: LLM | None) -> dict:
         tested = [a for a in db.scalars(select(Application).where(Application.status == "tested")).all()
                   if auto_eligible(a.job, prefs)]
         tested.sort(key=lambda a: (-(a.job.score or 0), a.id))
-    for app in tested[:capacity]:
+    for app in tested:
+        if stats["approved"] >= capacity:
+            break
+        if same_role_applied(db, app.job):  # its twin in another city was just approved
+            continue
         app.approved_at = _now()
         app.error = ""
         log_event(app, "approved", f"{AUTO_NOTE} להגשה אמיתית (נבדק קודם במצב בדיקה)")
@@ -240,6 +271,13 @@ def _auto_apply(db: Session, llm: LLM | None) -> dict:
                           Job.id.not_in(queued))
     jobs = [j for j in db.scalars(q).all() if auto_eligible(j, prefs)]
     jobs.sort(key=lambda j: (-(j.score or 0), j.id))
+    roles: set[str] = set()
+    unique = []
+    for j in jobs:  # the same role in several cities: only the best-scored one
+        if (k := role_key(j.company, j.title)) not in roles:
+            roles.add(k)
+            unique.append(j)
+    jobs = unique
     new_approved = 0
     for job in jobs[:max(0, capacity)]:
         try:

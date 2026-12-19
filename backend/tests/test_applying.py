@@ -515,3 +515,24 @@ def test_restart_after_click_does_not_resend(profile_client, monkeypatch):
         db.commit()
     recover_interrupted()
     assert client.get(f"/api/applications/{ids[0]}").json()["status"] == "unconfirmed"
+
+
+def test_auto_apply_same_role_in_two_cities_applies_once(profile_client, monkeypatch, tmp_path):
+    import copy
+
+    from app.services import connectors
+    from tests import fixtures_sources as fx
+    calls = []
+    _auto_setup(profile_client, monkeypatch, tmp_path, calls, auto_apply=True, daily_application_limit=10)
+    gh = copy.deepcopy(fx.GREENHOUSE)
+    twin = copy.deepcopy(gh["jobs"][0])
+    twin.update(id=103, location={"name": "Haifa, Israel"}, absolute_url="https://boards.greenhouse.io/acme/jobs/103")
+    gh["jobs"].append(twin)
+
+    def get(url, params):
+        return gh if "greenhouse" in url else fx.fake_get(url, params)
+    monkeypatch.setattr(connectors, "http_get_json", get)
+    profile_client.post("/api/scan")
+    apps = profile_client.get("/api/applications?view=all").json()
+    acme_backend = [a for a in apps if a["company"] == "Acme" and a["job_title"] == "Backend Developer"]
+    assert len(acme_backend) == 1, [(a["job_title"], a["status"]) for a in apps]
