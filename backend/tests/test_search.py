@@ -200,3 +200,12 @@ def test_source_identifier_is_validated(client):
     assert eu.status_code == 201 and eu.json()["identifier"] == "eu:beta"
     cm = client.post("/api/sources", json={"kind": "comeet", "identifier": "12.ABC", "token": "T0K-en", "name": "c"})
     assert cm.status_code == 201
+
+
+def test_query_params_are_validated(client):
+    assert client.get("/api/applications?view=bogus").status_code == 422
+    assert client.get("/api/scan/runs?limit=-5").status_code == 422
+    assert client.get("/api/scan/runs?limit=500").status_code == 422
+    assert client.get("/api/board?status=weird").status_code == 422
+    for ok in ("/api/applications?view=queue", "/api/scan/runs?limit=50", "/api/board?status=all"):
+        assert client.get(ok).status_code == 200

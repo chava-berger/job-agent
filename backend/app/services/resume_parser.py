@@ -8,6 +8,7 @@ import re
 
 from app.llm import LLM
 from app.schemas import ContactInfo, Education, Experience, LanguageSkill, ProfileData
+from app.services.textutil import normalize
 
 SYSTEM = """You extract resumes into a structured profile.
 Rules:
@@ -84,6 +85,7 @@ def parse_resume_heuristic(text: str) -> ProfileData:
             continue
         sections.setdefault(current, []).append(ln)
 
+    contact.location = _find_location(sections["header"])
     header = [ln for ln in sections["header"] if not EMAIL_RE.search(ln) and not PHONE_RE.search(ln)]
     if header:
         contact.full_name = header[0][:80]
@@ -97,6 +99,28 @@ def parse_resume_heuristic(text: str) -> ProfileData:
     profile.languages = [LanguageSkill(name=n.split("-")[0].split("(")[0].strip(), level=_level(n))
                          for n in _split_list(sections.get("languages", []))]
     return profile
+
+
+def _find_location(header: list[str]) -> str:
+    """The city in the contact line, e.g. "dana@x.com | 050-1234567 | Tel Aviv" or "Haifa, Israel".
+
+    Only lines that carry contact details are read, and a part must start with a known place name, so a
+    name like "ישראל ישראלי" is not mistaken for the country.
+    """
+    from app.services.search import ISRAEL_PLACES  # local import: search imports the LLM layer
+
+    for ln in header[:8]:
+        if not (EMAIL_RE.search(ln) or PHONE_RE.search(ln) or "|" in ln):
+            continue
+        for part in re.split(r"\s*[|•·;]\s*|\s+-\s+|\t", ln):
+            part = part.strip(" ,")
+            if not part or len(part) > 40 or EMAIL_RE.search(part) or PHONE_RE.search(part) or LINK_RE.search(part):
+                continue
+            key = normalize(part)
+            places = set(ISRAEL_PLACES)
+            if key in places or any(key.startswith(a + " ") and key[len(a) + 1:] in places for a in places):
+                return part
+    return ""
 
 
 def _split_list(lines: list[str]) -> list[str]:

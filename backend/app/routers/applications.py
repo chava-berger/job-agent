@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import FileResponse
 from sqlalchemy import select
@@ -54,7 +56,7 @@ def summary(db: Session = Depends(get_db)):
 
 
 @router.get("/applications", response_model=list[ApplicationOut])
-def list_applications(view: str = "all", db: Session = Depends(get_db)):
+def list_applications(view: Literal["all", "queue", "tracking"] = "all", db: Session = Depends(get_db)):
     q = select(Application).order_by(Application.id.desc())
     if view == "queue":
         q = q.where(Application.status.in_(QUEUE_STATUSES))

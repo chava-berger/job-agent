@@ -1,6 +1,8 @@
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -132,8 +134,8 @@ def start_scan(discover_now: bool = False):
 
 
 @router.get("/scan/runs", response_model=list[ScanRunOut])
-def scan_runs(limit: int = 10, db: Session = Depends(get_db)):
-    runs = db.scalars(select(ScanRun).order_by(ScanRun.id.desc()).limit(min(limit, 50))).all()
+def scan_runs(limit: int = Query(10, ge=1, le=50), db: Session = Depends(get_db)):
+    runs = db.scalars(select(ScanRun).order_by(ScanRun.id.desc()).limit(limit)).all()
     return [_run_out(r) for r in runs]
 
 
@@ -164,7 +166,8 @@ def reset_board(db: Session = Depends(get_db)):
 
 
 @router.get("/board", response_model=list[BoardJob])
-def board(status: str = "new", show_hidden: bool = False, db: Session = Depends(get_db)):
+def board(status: Literal["new", "interested", "not_relevant", "all"] = "new", show_hidden: bool = False,
+          db: Session = Depends(get_db)):
     prefs = load_preferences(db)
     q = select(Job).where(Job.source != "manual")
     if status != "all":
