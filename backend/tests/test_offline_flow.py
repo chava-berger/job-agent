@@ -110,3 +110,18 @@ def test_edit_document(profile_client):
 def test_translate_needs_ai(profile_client):
     r = profile_client.post("/api/profile/translate", json={"target_language": "en"})
     assert r.status_code == 503
+
+
+def test_corrupt_files_are_rejected_not_crash(client):
+    for name, data in (("cv.pdf", b"%PDF-1.4 truncated"), ("cv.docx", b"PK\x03\x04junk"), ("cv.pdf", b"MZ\x00binary")):
+        r = client.post("/api/profile/upload", files={"file": (name, data, "application/octet-stream")})
+        assert r.status_code == 400, (name, r.status_code)
+        assert "detail" in r.json()
+
+
+def test_heuristic_parser_finds_city_in_contact_line():
+    from app.services.resume_parser import parse_resume_heuristic as parse
+    assert parse("Dana Cohen\ndana@example.com | 050-1234567 | Tel Aviv\n").contact.location == "Tel Aviv"
+    assert parse("A B\nHaifa, Israel | a@b.com\n").contact.location == "Haifa, Israel"
+    assert parse("ישראל ישראלי\nisrael@example.com | 050-1234567 | ירושלים\n").contact.location == "ירושלים"
+    assert parse("ישראל ישראלי\nisrael@example.com | 050-1234567\n").contact.location == ""  # a name is not a place

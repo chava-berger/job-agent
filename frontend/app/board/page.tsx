@@ -31,6 +31,7 @@ export default function BoardPage() {
     searchApi.board(tab, showHidden).then(setJobs).catch((e) => setError(e.message));
     loadRuns().catch(() => {});
   }, [tab, showHidden, loadRuns]);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- loading data from the API is what this effect is for
   useEffect(load, [load]);
 
   /** Follow a running scan (started here, by the scheduler, or before a page reload) until it finishes. */
@@ -46,6 +47,7 @@ export default function BoardPage() {
   }, [loadRuns, load]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- polls the API while a scan runs
     if (live && !scanning) follow();
   }, [live, scanning, follow]);
 
@@ -111,7 +113,7 @@ export default function BoardPage() {
           {tab === "new" && !showHidden && run && (run.stats.filtered || run.stats.low_score)
             ? "חלק מהמשרות הוסתרו (סוננו או קיבלו ציון נמוך). סמני 'להציג גם משרות שסוננו' כדי לראות אותן."
             : tab === "new" && (!run || !run.stats.sources)
-              ? <>עדיין אין מקורות לסריקה. לוחצים על 'סריקה עכשיו' והמערכת תמצא מקורות לבד (אם הגילוי האוטומטי פעיל ב<Link className="text-blue-700 underline" href="/preferences">העדפות ומקורות</Link>), או מוסיפים מקור ידנית.</>
+              ? <>עדיין אין מקורות לסריקה. לוחצים על &apos;סריקה עכשיו&apos; והמערכת תמצא מקורות לבד (אם הגילוי האוטומטי פעיל ב<Link className="text-blue-700 underline" href="/preferences">העדפות ומקורות</Link>), או מוסיפים מקור ידנית.</>
               : null}
         </div>
       )}

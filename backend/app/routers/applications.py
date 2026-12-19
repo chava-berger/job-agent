@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import FileResponse
 from sqlalchemy import select
@@ -18,7 +20,7 @@ from app.services.scan import load_preferences
 
 router = APIRouter(prefix="/api", tags=["applications"])
 
-QUEUE_STATUSES = ("pending", "approved", "submitting", "needs_input", "tested", "manual", "failed")
+QUEUE_STATUSES = ("pending", "approved", "submitting", "unconfirmed", "needs_input", "tested", "manual", "failed")
 
 
 def _out(a: Application) -> ApplicationOut:
@@ -54,7 +56,7 @@ def summary(db: Session = Depends(get_db)):
 
 
 @router.get("/applications", response_model=list[ApplicationOut])
-def list_applications(view: str = "all", db: Session = Depends(get_db)):
+def list_applications(view: Literal["all", "queue", "tracking"] = "all", db: Session = Depends(get_db)):
     q = select(Application).order_by(Application.id.desc())
     if view == "queue":
         q = q.where(Application.status.in_(QUEUE_STATUSES))
@@ -83,7 +85,7 @@ def get_application(app_id: int, db: Session = Depends(get_db)):
 def approve(app_id: int, body: ApproveRequest, db: Session = Depends(get_db)):
     a = _get(db, app_id)
     try:
-        svc.approve(db, a, body.answers, body.remember)
+        svc.approve(db, a, body.answers, body.remember, confirm_resend=body.confirm_resend)
     except svc.ApplicationError as e:
         raise HTTPException(409, str(e)) from e
     spawn(_process_in_background, name="submissions")

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 export function splitList(v: string) {
   return v.split(",").map((s) => s.trim()).filter(Boolean);
@@ -11,7 +11,12 @@ export function ListInput({ label, value, onChange, placeholder, dir }: {
   label: string; value: string[]; onChange: (v: string[]) => void; placeholder?: string; dir?: "ltr";
 }) {
   const [text, setText] = useState(value.join(", "));
-  useEffect(() => setText(value.join(", ")), [value]);
+  const joined = value.join(", ");
+  const [prev, setPrev] = useState(joined);
+  if (prev !== joined) {  // the value changed from outside (e.g. loaded or reset): show it
+    setPrev(joined);
+    setText(joined);
+  }
   return (
     <div>
       <label className="label">{label}</label>

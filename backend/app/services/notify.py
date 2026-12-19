@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import smtplib
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from email.message import EmailMessage
 
 import httpx
@@ -62,7 +62,7 @@ def send_daily_digest(db: Session, force: bool = False) -> Notification | None:
     prefs = load_preferences(db)
     if not prefs.digest_enabled and not force:
         return None
-    jobs = digest_jobs(db, datetime.now(timezone.utc) - timedelta(hours=24), prefs.min_score)
+    jobs = digest_jobs(db, datetime.now(UTC) - timedelta(hours=24), prefs.min_score)
     subject, body = build_digest(jobs, s.app_url)
     n = Notification(kind="daily_digest", title=subject, body=body, channels=["app"], errors=[])
     if jobs or force:  # don't spam external channels with "nothing today"

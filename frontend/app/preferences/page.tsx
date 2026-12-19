@@ -134,9 +134,9 @@ export default function PreferencesPage() {
             הגשה אוטומטית לכל המשרות שנמצאו, בלי אישור לכל בקשה
           </label>
           <p className="text-xs text-slate-600">
-            אחרי כל סריקה המערכת מכינה קו"ח ומכתב ומגישה למשרות שעברו את הסינון, מהציון הגבוה לנמוך, עד מגבלת ההגשות
+            אחרי כל סריקה המערכת מכינה קו&quot;ח ומכתב ומגישה למשרות שעברו את הסינון, מהציון הגבוה לנמוך, עד מגבלת ההגשות
             היומית. משרות שנשארו יוגשו בימים הבאים. טופס עם שאלת חובה שאין לה תשובה, או עם CAPTCHA, נעצר ומחכה לך
-            בתור האישור. "השהיית כל ההגשות" עוצרת גם את זה. הגשה אמיתית קורית רק כש-SUBMIT_MODE=live בקובץ ‎.env.
+            בתור האישור. &quot;השהיית כל ההגשות&quot; עוצרת גם את זה. הגשה אמיתית קורית רק כש-SUBMIT_MODE=live בקובץ ‎.env.
           </p>
           {prefs.auto_apply && (
             <div className="max-w-xs">
@@ -176,7 +176,7 @@ export default function PreferencesPage() {
           המערכת קוראת מהם רק דרך ממשקי המשרות הפומביים שהחברות עצמן מפרסמות.
         </p>
         {sources.length > 0 && (
-          <table className="w-full text-sm">
+          <div className="overflow-x-auto"><table className="w-full text-sm">
             <thead><tr className="text-right text-xs text-slate-500"><th className="py-1">חברה</th><th>מקור</th><th>מזהה</th><th>סריקה אחרונה</th><th></th></tr></thead>
             <tbody>
               {sources.map((s) => (
@@ -205,7 +205,7 @@ export default function PreferencesPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
         <div className="grid items-end gap-3 rounded-lg bg-slate-50 p-3 md:grid-cols-5">
           <div>

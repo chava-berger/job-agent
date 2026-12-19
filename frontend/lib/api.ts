@@ -148,7 +148,7 @@ export const SOURCE_KINDS: { value: SourceKind; label: string; idHelp: string; n
 
 // ------------------------------------------------------------------ phase 3: applications
 
-export type AppStatus = "pending" | "approved" | "submitting" | "needs_input" | "tested" | "manual" | "failed"
+export type AppStatus = "pending" | "approved" | "submitting" | "unconfirmed" | "needs_input" | "tested" | "manual" | "failed"
   | "sent" | "viewed" | "interview" | "rejected" | "offer" | "declined" | "withdrawn";
 export type TrackStatus = "sent" | "viewed" | "interview" | "rejected" | "offer" | "withdrawn";
 
@@ -168,8 +168,8 @@ export const appsApi = {
   list: (view: "queue" | "tracking" | "all") => request<Application[]>(`/api/applications?view=${view}`),
   get: (id: number) => request<Application>(`/api/applications/${id}`),
   create: (job_id: number) => request<Application>("/api/applications", json("POST", { job_id })),
-  approve: (id: number, answers: Record<string, string> = {}) =>
-    request<Application>(`/api/applications/${id}/approve`, json("POST", { answers, remember: true })),
+  approve: (id: number, answers: Record<string, string> = {}, confirmResend = false) =>
+    request<Application>(`/api/applications/${id}/approve`, json("POST", { answers, remember: true, confirm_resend: confirmResend })),
   decline: (id: number) => request<Application>(`/api/applications/${id}/decline`, { method: "POST" }),
   setStatus: (id: number, status: TrackStatus, note = "") => request<Application>(`/api/applications/${id}/status`, json("POST", { status, note })),
   process: () => request<{ status: string }>("/api/applications/process", { method: "POST" }),
@@ -180,7 +180,7 @@ export const appsApi = {
 };
 
 export const APP_STATUS_LABEL: Record<AppStatus, string> = {
-  pending: "ממתין לאישור", approved: "אושר, בתור להגשה", submitting: "מגיש...", needs_input: "חסרות תשובות",
+  pending: "ממתין לאישור", approved: "אושר, בתור להגשה", submitting: "מגיש...", unconfirmed: "ייתכן שנשלח", needs_input: "חסרות תשובות",
   tested: "נבדק (לא נשלח)", manual: "דורש הגשה ידנית", failed: "נכשל", sent: "נשלח", viewed: "נצפה",
   interview: "ראיון", rejected: "נדחה", offer: "הצעה", declined: "לא הוגש", withdrawn: "בוטל",
 };
