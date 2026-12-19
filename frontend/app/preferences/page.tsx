@@ -152,7 +152,7 @@ export default function PreferencesPage() {
         </label>
         <label className="flex items-center gap-2 text-sm md:col-span-3">
           <input type="checkbox" checked={prefs.israel_only} onChange={(e) => set("israel_only", e.target.checked)} />
-          רק משרות בישראל או בחברה ישראלית (חברה מהקטלוג, או שיש לה משרות בישראל). כל השאר מסוננות
+          רק משרות שהמיקום שלהן בישראל. משרות בחו"ל, וגם Remote בלי ציון ישראל, מסוננות (גם בחברות ישראליות)
         </label>
         <div className="space-y-2 md:col-span-3">
           <div className="text-sm font-semibold">גילוי מקורות אוטומטי</div>

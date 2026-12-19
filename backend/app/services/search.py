@@ -28,7 +28,8 @@ CITY_ALIASES = [
 ]
 # "il" is left out: as a word it is also the Illinois abbreviation ("Chicago, IL").
 ISRAEL_PLACES = [a for group in CITY_ALIASES for a in group if a != "il"]
-ISRAEL_REASON = "לא בישראל ולא בחברה ישראלית"
+ISRAEL_REASON = "המשרה לא בישראל"
+OLD_ISRAEL_REASONS = ("לא בישראל ולא בחברה ישראלית",)  # earlier wording, still stored on old jobs
 
 
 def in_israel(location: str | None) -> bool:
@@ -62,10 +63,9 @@ def role_matches(title: str, roles: list[str]) -> str | None:
     return None
 
 
-def hard_filter(job: Job, prefs: SearchPreferences, salary_currency: str | None = None,
-                israeli_company: bool = True) -> str:
+def hard_filter(job: Job, prefs: SearchPreferences, salary_currency: str | None = None) -> str:
     """Return the reason the job is excluded, or "" if it passes."""
-    if prefs.israel_only and not israeli_company and not in_israel(job.location):
+    if prefs.israel_only and not in_israel(job.location):
         return ISRAEL_REASON
     if prefs.exclude_companies and _company_in(job.company, prefs.exclude_companies):
         return "חברה ברשימת החסימה"
