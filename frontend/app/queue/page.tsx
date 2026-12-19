@@ -156,11 +156,11 @@ function QueueItem({ app, onChange, onRemove, onKick }: {
       {app.filled.length > 0 && (
         <details className="text-sm">
           <summary className="cursor-pointer text-slate-600">מה מולא בטופס ({app.filled.length} שדות)</summary>
-          <table className="mt-2 w-full text-xs">
+          <div className="mt-2 overflow-x-auto"><table className="mt-2 w-full text-xs">
             <tbody>{app.filled.map((f, i) => (
               <tr key={i} className="border-t border-slate-100"><td className="py-1 font-medium">{f.label}</td><td>{f.value}</td><td className="text-slate-400">{f.source}</td></tr>
             ))}</tbody>
-          </table>
+          </table></div>
         </details>
       )}
       {last && (
