@@ -174,6 +174,19 @@ def normalize_identifier(kind: str, value: str, token: str = "") -> tuple[str, s
     return v, token
 
 
+IDENT_RX = re.compile(r"^(eu:)?[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+TOKEN_RX = re.compile(r"^[A-Za-z0-9._-]{0,256}$")
+
+
+def check_identifier(identifier: str, token: str = "") -> None:
+    """Board ids go into the API URL path: allow only plain id characters (no "/", "..", "?" or spaces)."""
+    if not IDENT_RX.fullmatch(identifier or "") or ".." in identifier:
+        raise ConnectorError("מזהה לא תקין. מזהה מכיל רק אותיות באנגלית, ספרות, נקודה, מקף וקו תחתון, "
+                             "או הדביקו את כתובת עמוד המשרות.")
+    if not TOKEN_RX.fullmatch(token or ""):
+        raise ConnectorError("טוקן לא תקין. טוקן מכיל רק אותיות באנגלית, ספרות, נקודה, מקף וקו תחתון.")
+
+
 def _parse_all(items: list, parse: Callable[[dict, str], "RawJob"], company: str) -> list["RawJob"]:
     """Parse each posting on its own so one odd posting does not fail the whole source."""
     out, bad = [], 0
@@ -197,6 +210,7 @@ class GreenhouseConnector:
 
     def fetch(self, identifier, token, company, get=http_get_json):
         identifier, _ = normalize_identifier(self.kind, identifier)
+        check_identifier(identifier, "")
         data = get(f"https://boards-api.greenhouse.io/v1/boards/{identifier}/jobs", {"content": "true"})
         if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
             raise ConnectorError("תשובה לא צפויה מ-Greenhouse")
@@ -221,6 +235,7 @@ class LeverConnector:
 
     def fetch(self, identifier, token, company, get=http_get_json):
         identifier, _ = normalize_identifier(self.kind, identifier)
+        check_identifier(identifier, "")
         host = "api.lever.co"
         if identifier.startswith("eu:"):  # EU-hosted accounts (jobs.eu.lever.co) live on a separate API host
             host, identifier = "api.eu.lever.co", identifier[3:]
@@ -257,6 +272,7 @@ class ComeetConnector:
 
     def fetch(self, identifier, token, company, get=http_get_json):
         identifier, token = normalize_identifier(self.kind, identifier, token)
+        check_identifier(identifier, token)
         if not token:
             raise ConnectorError("ל-Comeet צריך גם טוקן (מופיע בקוד של עמוד המשרות של החברה).")
         data = get(f"https://www.comeet.co/careers-api/2.0/company/{identifier}/positions",

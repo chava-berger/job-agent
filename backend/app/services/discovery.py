@@ -26,7 +26,7 @@ from app.config import get_settings
 from app.models import DiscoveryProbe, JobSource
 from app.schemas import SearchPreferences
 from app.services.company_catalog import CATALOG
-from app.services.connectors import CONNECTORS, BoardNotFound, Fetch, normalize_identifier
+from app.services.connectors import CONNECTORS, BoardNotFound, ConnectorError, Fetch, check_identifier, normalize_identifier
 from app.services.search import in_israel
 
 log = logging.getLogger(__name__)
@@ -90,6 +90,10 @@ def has_open_jobs(kind: str, slug: str, get: Fetch) -> bool:
     The location check keeps a slug that happens to belong to an unrelated company abroad (short names like
     "via" or "port") from being added. Network/server errors propagate so they are not cached.
     """
+    try:
+        check_identifier(slug)
+    except ConnectorError:
+        return False
     try:
         if kind == "greenhouse":
             data = get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", {})
@@ -250,7 +254,8 @@ def discover_web(db: Session, prefs: SearchPreferences, profile_title: str, get:
             continue
         try:
             jobs = CONNECTORS[kind].fetch(ident, token, ident, get)
-        except Exception:  # noqa: BLE001 - only keep boards that actually answer
+        except Exception as e:  # noqa: BLE001 - only keep boards that actually answer
+            log.info("web discovery: skipping %s %s: %s", kind, ident, e)
             continue
         if not jobs:
             continue

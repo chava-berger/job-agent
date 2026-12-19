@@ -225,4 +225,5 @@ class SentHistory(Base):
     company: Mapped[str] = mapped_column(String(255), default="")
     title: Mapped[str] = mapped_column(String(255), default="")
     status: Mapped[str] = mapped_column(String(16), default="sent")
+    mode: Mapped[str] = mapped_column(String(16), default="")  # live | manual ("" = recorded before this column)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

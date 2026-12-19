@@ -536,3 +536,27 @@ def test_auto_apply_same_role_in_two_cities_applies_once(profile_client, monkeyp
     apps = profile_client.get("/api/applications?view=all").json()
     acme_backend = [a for a in apps if a["company"] == "Acme" and a["job_title"] == "Backend Developer"]
     assert len(acme_backend) == 1, [(a["job_title"], a["status"]) for a in apps]
+
+
+def test_reset_refuses_while_auto_apply_runs(profile_client):
+    from app.services.applications import _auto_lock
+    with _auto_lock:
+        r = profile_client.post("/api/board/reset")
+        assert r.status_code == 409 and "אוטומטית" in r.json()["detail"]
+    assert profile_client.post("/api/board/reset").status_code == 200
+    assert not _auto_lock.locked()
+
+
+def test_daily_limit_ignores_manual_sends_also_after_reset(profile_client, monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.db import SessionLocal
+    from app.models import SentHistory
+    from app.services import applications as svc
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        db.add_all([SentHistory(dedupe_key="a", mode="manual", submitted_at=now),
+                    SentHistory(dedupe_key="b", mode="live", submitted_at=now),
+                    SentHistory(dedupe_key="c", mode="", submitted_at=now)])
+        db.commit()
+        assert svc.sent_today(db) == 2

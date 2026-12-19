@@ -102,11 +102,17 @@ def _today_start() -> datetime:
 
 
 def sent_today(db: Session) -> int:
+    """Applications the app itself sent today (live mode, including "may have been sent").
+
+    One rule for the current table and for the history kept across a full reset: applications the user
+    marked as submitted by hand don't use up the app's daily limit.
+    """
     live = db.scalar(select(func.count()).select_from(Application)
                      .where(Application.submitted_at >= _today_start(), Application.mode == "live")) or 0
     history = db.scalar(select(func.count()).select_from(SentHistory)
-                        .where(SentHistory.submitted_at >= _today_start())) or 0
-    return live + history  # sent before a full reset still count toward today's limit
+                        .where(SentHistory.submitted_at >= _today_start(),
+                               func.coalesce(SentHistory.mode, "") != "manual")) or 0
+    return live + history
 
 
 def sent_before(db: Session, job: Job) -> bool:
@@ -506,7 +512,7 @@ def reset_board(db: Session) -> dict:
     for a in apps:
         if a.status in MAYBE_SENT and a.job is not None:
             db.add(SentHistory(dedupe_key=a.job.dedupe_key or "", url=a.job.url or "", company=a.job.company,
-                               title=a.job.title, status=a.status, submitted_at=a.submitted_at))
+                               title=a.job.title, status=a.status, mode=a.mode or "", submitted_at=a.submitted_at))
             kept_sent += 1
     for a in apps:
         db.delete(a)

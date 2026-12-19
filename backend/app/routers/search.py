@@ -10,7 +10,7 @@ from app.llm import build_llm
 from app.models import Application, Document, Job, JobSource, Notification, Preferences, ScanRun
 from app.schemas import BoardJob, NotificationOut, ScanRunOut, SearchPreferences, SourceIn, SourceOut
 from app.services import connectors
-from app.services.connectors import CONNECTORS, ConnectorError, normalize_identifier
+from app.services.connectors import CONNECTORS, ConnectorError, check_identifier, normalize_identifier
 from app.services.applications import after_scan
 from app.services.discovery import mark_removed
 from app.services.notify import send_daily_digest
@@ -38,6 +38,15 @@ def put_preferences(body: SearchPreferences, db: Session = Depends(get_db)):
 
 # ------------------------------------------------------------------ sources
 
+def _normalized(body: SourceIn) -> tuple[str, str]:
+    ident, token = normalize_identifier(body.kind, body.identifier, body.token)
+    try:
+        check_identifier(ident, token)
+    except ConnectorError as e:
+        raise HTTPException(422, str(e)) from e
+    return ident, token
+
+
 def _source_out(s: JobSource) -> SourceOut:
     return SourceOut(id=s.id, kind=s.kind, name=s.name, identifier=s.identifier, token=s.token, enabled=s.enabled,
                      origin=s.origin or "manual", last_scan_at=s.last_scan_at, last_error=s.last_error or "")
@@ -57,7 +66,7 @@ def list_sources(db: Session = Depends(get_db)):
 
 @router.post("/sources", response_model=SourceOut, status_code=201)
 def add_source(body: SourceIn, db: Session = Depends(get_db)):
-    ident, token = normalize_identifier(body.kind, body.identifier, body.token)
+    ident, token = _normalized(body)
     s = JobSource(**{**body.model_dump(), "identifier": ident, "token": token})
     db.add(s)
     db.commit()
@@ -67,7 +76,7 @@ def add_source(body: SourceIn, db: Session = Depends(get_db)):
 @router.put("/sources/{source_id}", response_model=SourceOut)
 def update_source(source_id: int, body: SourceIn, db: Session = Depends(get_db)):
     s = _get_source(db, source_id)
-    ident, token = normalize_identifier(body.kind, body.identifier, body.token)
+    ident, token = _normalized(body)
     for k, v in {**body.model_dump(), "identifier": ident, "token": token}.items():
         setattr(s, k, v)
     db.commit()
@@ -132,14 +141,26 @@ def scan_runs(limit: int = 10, db: Session = Depends(get_db)):
 
 @router.post("/board/reset")
 def reset_board(db: Session = Depends(get_db)):
-    """Delete all jobs, applications, documents and scan history. Sources, profile and answer bank stay."""
-    if _scan_lock.locked():
-        raise HTTPException(409, "סריקה רצה כרגע. נסו שוב כשתסתיים.")
-    from app.services.applications import _submit_lock
-    if _submit_lock.locked():
-        raise HTTPException(409, "יש הגשה שרצה כרגע. נסו שוב בעוד דקה.")
+    """Delete all jobs, applications, documents and scan history. Sources, profile and answer bank stay.
+
+    Holds the scan, submission and auto-apply locks while it runs, so none of them can start halfway through
+    (checking `locked()` first and resetting after left a window where a scan could begin in between).
+    """
+    from app.services.applications import _auto_lock, _submit_lock
     from app.services.applications import reset_board as do_reset
-    return do_reset(db)
+    busy = {_scan_lock: "סריקה רצה כרגע. נסו שוב כשתסתיים.",
+            _submit_lock: "יש הגשה שרצה כרגע. נסו שוב בעוד דקה.",
+            _auto_lock: "ההגשה האוטומטית מכינה מסמכים כרגע. נסו שוב בעוד דקה."}
+    held = []
+    try:
+        for lock, message in busy.items():
+            if not lock.acquire(blocking=False):
+                raise HTTPException(409, message)
+            held.append(lock)
+        return do_reset(db)
+    finally:
+        for lock in held:
+            lock.release()
 
 
 @router.get("/board", response_model=list[BoardJob])
