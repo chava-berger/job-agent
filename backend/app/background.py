@@ -47,6 +47,12 @@ def recover_interrupted() -> None:
             run.finished_at = now
             run.errors = [*(run.errors or []), "הסריקה הופסקה (השרת הופעל מחדש לפני שהסתיימה)."]
         for app in db.scalars(select(Application).where(Application.status == "submitting")).all():
+            if app.submit_clicked_at is not None:
+                # the click on "submit" already happened: sending again could apply twice
+                app.submitted_at = app.submit_clicked_at
+                app.error = "השרת הופעל מחדש מיד אחרי הלחיצה על שליחה. ייתכן שהטופס נשלח. בדקו באתר המשרה."
+                log_event(app, "unconfirmed", "השרת הופעל מחדש אחרי הלחיצה על שליחה")
+                continue
             app.error = "ההגשה הופסקה כי השרת הופעל מחדש. היא תנוסה שוב."
             log_event(app, "approved", "הוחזר לתור ההגשה אחרי הפעלה מחדש של השרת")
         db.commit()

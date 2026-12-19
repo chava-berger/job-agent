@@ -110,3 +110,10 @@ def test_edit_document(profile_client):
 def test_translate_needs_ai(profile_client):
     r = profile_client.post("/api/profile/translate", json={"target_language": "en"})
     assert r.status_code == 503
+
+
+def test_corrupt_files_are_rejected_not_crash(client):
+    for name, data in (("cv.pdf", b"%PDF-1.4 truncated"), ("cv.docx", b"PK\x03\x04junk"), ("cv.pdf", b"MZ\x00binary")):
+        r = client.post("/api/profile/upload", files={"file": (name, data, "application/octet-stream")})
+        assert r.status_code == 400, (name, r.status_code)
+        assert "detail" in r.json()

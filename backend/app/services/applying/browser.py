@@ -11,6 +11,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 from app.services.applying.fields import Decision, FillContext, FormField, plan
 
@@ -77,9 +78,30 @@ CONFIRM_RX = re.compile(r"thank you|thanks for applying|application (was )?(rece
                         r"successfully submitted|תודה|קיבלנו|המועמדות (נשלחה|התקבלה)", re.I)
 
 
+# Common browser/network failures, in words the user can act on. The technical text stays in the log.
+_FRIENDLY = [
+    (re.compile(r"ERR_NAME_NOT_RESOLVED|getaddrinfo|Name or service not known", re.I), "כתובת האתר לא נמצאה. ייתכן שהמשרה הוסרה או שהקישור שגוי."),
+    (re.compile(r"ERR_INTERNET_DISCONNECTED|ERR_NETWORK_CHANGED|ERR_TUNNEL_CONNECTION_FAILED|ERR_PROXY|"
+                r"ERR_CONNECTION_(REFUSED|RESET|CLOSED|FAILED)|ERR_ADDRESS_UNREACHABLE", re.I), "אין חיבור לאתר המשרה. בדקו את החיבור לאינטרנט ונסו שוב."),
+    (re.compile(r"ERR_CERT|SSL", re.I), "בעיה באבטחת החיבור לאתר המשרה (תעודת SSL)."),
+    (re.compile(r"Timeout|ERR_TIMED_OUT", re.I), "אתר המשרה לא הגיב בזמן. ננסה שוב מאוחר יותר."),
+    (re.compile(r"Executable doesn't exist|playwright install|browserType\.launch", re.I),
+     "הדפדפן להגשות לא מותקן. הריצו: playwright install chromium"),
+    (re.compile(r"ERR_ABORTED|ERR_BLOCKED", re.I), "האתר חסם את הגישה לעמוד המשרה."),
+]
+
+
+def friendly(message: str) -> str:
+    """Turn a raw Playwright/network error into a short Hebrew explanation (falls back to a generic line)."""
+    for rx, text in _FRIENDLY:
+        if rx.search(message or ""):
+            return text
+    return "שגיאה בדפדפן בזמן מילוי הטופס. הפרטים נשמרו ביומן השרת."
+
+
 @dataclass
 class FillResult:
-    status: str  # sent | dry_run_ok | needs_input | manual | failed
+    status: str  # sent | unconfirmed | dry_run_ok | needs_input | manual | failed
     missing: list[str] = field(default_factory=list)
     filled: list[dict] = field(default_factory=list)
     screenshots: list[str] = field(default_factory=list)
@@ -98,7 +120,8 @@ def _best_frame(page):
     for fr in page.frames:
         try:
             n = fr.locator("input:not([type=hidden]),textarea,select").count()
-        except Exception:
+        except Exception as e:  # noqa: BLE001 - a detached or cross-origin frame: skip it
+            log.debug("skipping frame %s: %s", getattr(fr, "url", ""), e)
             continue
         if n > count:
             best, count = fr, n
@@ -122,8 +145,28 @@ def _fill(frame, d: Decision) -> None:
         loc.first.fill(d.value)
 
 
+def _page_text(page) -> str:
+    return " ".join(fr.locator("body").inner_text() for fr in page.frames if fr.locator("body").count())
+
+
+def confirmed(before_text: str, after_text: str, before_url: str, after_url: str) -> bool:
+    """Did the click on "submit" lead to a confirmation?
+
+    Only confirmation phrases that were NOT on the page before the click count: many careers pages say
+    "Thank you for your interest" (or "תודה") next to the form itself, which used to look like a success.
+    """
+    before = len(CONFIRM_RX.findall(before_text or ""))
+    after = len(CONFIRM_RX.findall(after_text or ""))
+    if after > before:
+        return True
+    return after_url != before_url and bool(re.search(r"thank|confirm|success", after_url or "", re.I))
+
+
 def run_form(url: str, source: str, ctx: FillContext, shots_dir: Path, shot_prefix: str, live: bool,
-             headless: bool = True, executable_path: str = "", timeout_s: int = 60) -> FillResult:
+             headless: bool = True, executable_path: str = "", timeout_s: int = 60,
+             before_submit: Callable[[], None] | None = None) -> FillResult:
+    """before_submit is called right before the click on "submit" (live mode only), so the caller can record
+    that the form may have been sent even if the process dies a moment later."""
     from playwright.sync_api import Error as PWError
     from playwright.sync_api import TimeoutError as PWTimeout
     from playwright.sync_api import sync_playwright
@@ -149,9 +192,11 @@ def run_form(url: str, source: str, ctx: FillContext, shots_dir: Path, shot_pref
         except PWTimeout:
             pass
         except PWError as e:
-            res.error = f"לא הצלחתי לפתוח את עמוד המשרה: {e.message.splitlines()[0]}"
+            log.warning("opening %s failed: %s", url, e.message)
+            res.error = f"לא הצלחתי לפתוח את עמוד המשרה. {friendly(e.message)}"
             browser.close()
             return res
+        clicked = False
         try:
             frame, n = _best_frame(page)
             if n < 2:  # no form yet: try an "Apply" button
@@ -182,7 +227,8 @@ def run_form(url: str, source: str, ctx: FillContext, shots_dir: Path, shot_pref
                 except PWError as e:
                     if d.field.required:
                         res.status, res.missing = "needs_input", [d.field.label or d.field.name]
-                        res.error = f"לא הצלחתי למלא את השדה \"{d.field.label}\": {e.message.splitlines()[0]}"
+                        log.warning("filling %r failed: %s", d.field.label, e.message)
+                        res.error = f"לא הצלחתי למלא את השדה \"{d.field.label}\". אפשר למלא אותו ידנית באתר."
                         shot(page, "fill-error")
                         return res
             shot(page, "filled")
@@ -201,23 +247,32 @@ def run_form(url: str, source: str, ctx: FillContext, shots_dir: Path, shot_pref
             if not submit.count():
                 res.status, res.error = "manual", "לא נמצא כפתור שליחה. צריך לשלוח ידנית."
                 return res
-            before = page.url
+            before_url, before_text = page.url, _page_text(page)
+            if before_submit is not None:
+                before_submit()
+            clicked = True
             submit.first.click()
             try:
                 page.wait_for_load_state("networkidle", timeout=20000)
             except PWTimeout:
                 pass
             page.wait_for_timeout(1500)
-            body = " ".join(fr.locator("body").inner_text() for fr in page.frames if fr.locator("body").count())
+            after_text = _page_text(page)
             shot(page, "submitted")
-            if CONFIRM_RX.search(body) or re.search(r"thank|confirm|success", page.url, re.I) and page.url != before:
+            if confirmed(before_text, after_text, before_url, page.url):
                 res.status = "sent"
             else:
-                res.error = "לא זוהה אישור הגשה בעמוד. כדאי לבדוק את צילום המסך."
-                res.status = "failed"
+                # The click happened, so the form may well have gone out. Never treat this as a plain failure
+                # that can be re-sent with one click.
+                res.error = "לחצנו על שליחה אבל לא זוהה אישור הגשה. ייתכן שהטופס נשלח. בדקו את צילום המסך."
+                res.status = "unconfirmed"
             return res
         except PWError as e:
-            res.error = f"שגיאת דפדפן: {e.message.splitlines()[0]}"
+            log.warning("browser error on %s: %s", url, e.message)
+            res.error = friendly(e.message)
+            if clicked:
+                res.status = "unconfirmed"
+                res.error = "לחצנו על שליחה ואז הייתה שגיאה בדפדפן. ייתכן שהטופס נשלח. " + res.error
             shot(page, "error")
             return res
         finally:

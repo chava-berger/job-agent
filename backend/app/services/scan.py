@@ -47,7 +47,7 @@ def israeli_sources(db: Session) -> set[int]:
 def refilter_israel(db: Session, prefs: SearchPreferences, israeli: set[int], skip: set[int] = frozenset()) -> int:
     """Apply (or lift) the Israel-only rule to jobs already on the board. Jobs already sent are left."""
     sent = select(Application.job_id).where(Application.status.in_(
-        ("sent", "viewed", "interview", "rejected", "offer", "withdrawn", "submitting")))
+        ("sent", "viewed", "interview", "rejected", "offer", "withdrawn", "submitting", "unconfirmed")))
     jobs = db.scalars(select(Job).where(Job.source_id.is_not(None), Job.id.not_in(sent),
                                         func.coalesce(Job.filtered_out, "").in_(("", ISRAEL_REASON)))).all()
     changed = 0

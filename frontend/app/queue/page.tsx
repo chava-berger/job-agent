@@ -59,9 +59,9 @@ function QueueItem({ app, onChange, onRemove, onKick }: {
     }
   }
 
-  async function approve() {
+  async function approve(confirmResend = false) {
     setBusy(true); setError("");
-    try { onChange(await appsApi.approve(app.id, answers)); onKick(); }
+    try { onChange(await appsApi.approve(app.id, answers, confirmResend)); onKick(); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
@@ -77,7 +77,8 @@ function QueueItem({ app, onChange, onRemove, onKick }: {
   }
 
   const missingAnswered = app.missing.every((q) => answers[q]?.trim());
-  const statusColor = app.status === "failed" ? "bg-red-100 text-red-800" : app.status === "needs_input" || app.status === "manual"
+  const unconfirmed = app.status === "unconfirmed";
+  const statusColor = app.status === "failed" ? "bg-red-100 text-red-800" : app.status === "needs_input" || app.status === "manual" || unconfirmed
     ? "bg-amber-100 text-amber-800" : app.status === "tested" ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-700";
   const last = app.screenshots[app.screenshots.length - 1];
 
@@ -95,9 +96,11 @@ function QueueItem({ app, onChange, onRemove, onKick }: {
           </div>
         </div>
         <div className="flex shrink-0 flex-col gap-2">
-          <button className="btn-primary" disabled={busy || busyStatus || !missingAnswered} onClick={approve}>
-            {busyStatus ? "מגיש..." : app.status === "pending" ? "אישור והגשה" : "אישור ושליחה שוב"}
-          </button>
+          {!unconfirmed && (
+            <button className="btn-primary" disabled={busy || busyStatus || !missingAnswered} onClick={() => approve()}>
+              {busyStatus ? "מגיש..." : app.status === "pending" ? "אישור והגשה" : "אישור ושליחה שוב"}
+            </button>
+          )}
           <button className="btn-ghost" onClick={toggleDocs}>{showDocs ? "הסתרת מסמכים" : "צפייה ועריכה"}</button>
           <button className="btn-ghost text-red-600" disabled={busyStatus} onClick={decline}>דחייה</button>
         </div>
@@ -128,6 +131,18 @@ function QueueItem({ app, onChange, onRemove, onKick }: {
               {v.warnings.map((w, i) => <div key={i} className="text-xs text-amber-700">{w}</div>)}
             </div>
           ))}
+        </div>
+      )}
+
+      {unconfirmed && (
+        <div className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm">
+          <div className="font-medium text-amber-900">
+            המערכת לחצה על &quot;שליחה&quot; אבל לא זיהתה אישור. ייתכן שהבקשה כבר נשלחה. בדקו את צילום המסך או את המייל שלכם לפני שממשיכים.
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button className="btn-primary" disabled={busy} onClick={markSent}>נשלח, להעביר למעקב</button>
+            <button className="btn-ghost" disabled={busy} onClick={() => approve(true)}>לא נשלח, לשלוח שוב</button>
+          </div>
         </div>
       )}
 

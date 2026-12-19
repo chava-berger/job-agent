@@ -65,9 +65,11 @@ needs_browser = pytest.mark.skipif(not _browser_available(), reason="no Playwrig
 
 
 class Handler(SimpleHTTPRequestHandler):
-    def do_POST(self):  # any submit lands on a thank-you page
+    def do_POST(self):  # any submit lands on a thank-you page, except /error (a validation error page)
         self.rfile.read(int(self.headers.get("Content-Length", 0)))
         body = b"<html><body><h1>Thank you for applying!</h1></body></html>"
+        if self.path.startswith("/error"):
+            body = b"<html><body><h1>Please fix the errors below</h1></body></html>"
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
@@ -427,3 +429,89 @@ def test_reset_deletes_everything_and_never_resubmits(profile_client, monkeypatc
     queued_urls = {j["url"] for j in board if j["application_status"] not in ("", "sent_before")}
     assert not (queued_urls & sent_urls)
     assert not (set(calls[n_calls:]) & sent_urls)  # no second submission
+
+
+@needs_browser
+def test_thank_you_text_already_on_page_is_not_a_confirmation(form_server, tmp_path):
+    clicks = []
+    r = browser.run_form(f"{form_server}/thanks_text.html", "greenhouse", ctx(tmp_path), tmp_path / "shots", "t",
+                         live=True, executable_path=EXE, timeout_s=20, before_submit=lambda: clicks.append(1))
+    assert clicks == [1]
+    assert r.status == "unconfirmed", r.error
+
+
+def test_confirmed_counts_only_new_phrases():
+    assert not browser.confirmed("Thank you for your interest", "Thank you for your interest. Errors below", "u", "u")
+    assert browser.confirmed("Apply now", "Thank you for applying!", "u", "u")
+    assert browser.confirmed("", "", "https://x/apply", "https://x/thanks")
+    assert not browser.confirmed("", "", "https://x/thanks", "https://x/thanks")
+
+
+def test_friendly_errors():
+    assert "חיבור" in browser.friendly("Page.goto: net::ERR_TUNNEL_CONNECTION_FAILED at https://x")
+    assert "playwright install" in browser.friendly("BrowserType.launch: Executable doesn't exist at /x")
+    assert "ERR_" not in browser.friendly("something odd")
+
+
+def test_unconfirmed_is_never_resent_without_explicit_ok(profile_client, monkeypatch, tmp_path):
+    client = profile_client
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "submit_mode", "live")
+    monkeypatch.setattr(get_settings(), "data_dir", str(tmp_path))
+    calls = []
+
+    def fake_run(url, source, c, shots_dir, prefix, live, before_submit=None, **kw):
+        calls.append(url)
+        before_submit()
+        return browser.FillResult(status="unconfirmed", error="no confirmation")
+    monkeypatch.setattr(browser, "run_form", fake_run)
+
+    job_id = _scanned_job(client, monkeypatch)
+    app = client.post("/api/applications", json={"job_id": job_id}).json()
+    client.post(f"/api/applications/{app['id']}/approve", json={})
+    a = client.get(f"/api/applications/{app['id']}").json()
+    assert a["status"] == "unconfirmed" and a["submitted_at"] and len(calls) == 1
+    assert client.get("/api/applications/summary").json()["sent_today"] == 1  # counts toward the daily limit
+    assert a["id"] in [x["id"] for x in client.get("/api/applications?view=queue").json()]
+
+    r = client.post(f"/api/applications/{app['id']}/approve", json={})
+    assert r.status_code == 409 and len(calls) == 1
+    client.post("/api/applications/process")
+    assert len(calls) == 1  # no automatic retry either
+
+    client.post(f"/api/applications/{app['id']}/approve", json={"confirm_resend": True})
+    assert len(calls) == 2
+
+
+def test_failed_after_click_becomes_unconfirmed(profile_client, monkeypatch, tmp_path):
+    client = profile_client
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "submit_mode", "live")
+    monkeypatch.setattr(get_settings(), "data_dir", str(tmp_path))
+
+    def fake_run(url, source, c, shots_dir, prefix, live, before_submit=None, **kw):
+        before_submit()
+        raise RuntimeError("browser died")
+    monkeypatch.setattr(browser, "run_form", fake_run)
+    job_id = _scanned_job(client, monkeypatch)
+    app = client.post("/api/applications", json={"job_id": job_id}).json()
+    client.post(f"/api/applications/{app['id']}/approve", json={})
+    assert client.get(f"/api/applications/{app['id']}").json()["status"] == "unconfirmed"
+
+
+def test_restart_after_click_does_not_resend(profile_client, monkeypatch):
+    client = profile_client
+    from datetime import datetime, timezone
+
+    from app import db as db_module
+    from app.background import recover_interrupted
+    from app.models import Application
+    monkeypatch.setattr(browser, "run_form", lambda *a, **k: browser.FillResult(status="dry_run_ok"))
+    job_id = _scanned_job(client, monkeypatch)
+    ids = [client.post("/api/applications", json={"job_id": job_id}).json()["id"]]
+    with db_module.SessionLocal() as db:
+        a = db.get(Application, ids[0])
+        a.status, a.submit_clicked_at = "submitting", datetime.now(timezone.utc)
+        db.commit()
+    recover_interrupted()
+    assert client.get(f"/api/applications/{ids[0]}").json()["status"] == "unconfirmed"
