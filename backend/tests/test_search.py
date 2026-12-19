@@ -194,3 +194,24 @@ def test_israel_only_filter(profile_client, monkeypatch):
     c.put("/api/preferences", json=prefs)
     c.post("/api/scan")
     assert len(c.get("/api/board").json()) == 1
+
+
+def test_source_identifier_is_validated(client):
+    for bad in ("../../v1/boards/foo", "acme?x=1", "a b", "acme/jobs"):
+        r = client.post("/api/sources", json={"kind": "greenhouse", "identifier": bad, "name": "x"})
+        assert r.status_code == 422, bad
+    ok = client.post("/api/sources", json={"kind": "greenhouse", "identifier": "https://boards.greenhouse.io/acme", "name": "x"})
+    assert ok.status_code == 201 and ok.json()["identifier"] == "acme"
+    eu = client.post("/api/sources", json={"kind": "lever", "identifier": "https://jobs.eu.lever.co/beta", "name": "b"})
+    assert eu.status_code == 201 and eu.json()["identifier"] == "eu:beta"
+    cm = client.post("/api/sources", json={"kind": "comeet", "identifier": "12.ABC", "token": "T0K-en", "name": "c"})
+    assert cm.status_code == 201
+
+
+def test_query_params_are_validated(client):
+    assert client.get("/api/applications?view=bogus").status_code == 422
+    assert client.get("/api/scan/runs?limit=-5").status_code == 422
+    assert client.get("/api/scan/runs?limit=500").status_code == 422
+    assert client.get("/api/board?status=weird").status_code == 422
+    for ok in ("/api/applications?view=queue", "/api/scan/runs?limit=50", "/api/board?status=all"):
+        assert client.get(ok).status_code == 200

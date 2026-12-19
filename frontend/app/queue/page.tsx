@@ -59,9 +59,9 @@ function QueueItem({ app, onChange, onRemove, onKick }: {
     }
   }
 
-  async function approve() {
+  async function approve(confirmResend = false) {
     setBusy(true); setError("");
-    try { onChange(await appsApi.approve(app.id, answers)); onKick(); }
+    try { onChange(await appsApi.approve(app.id, answers, confirmResend)); onKick(); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
@@ -77,7 +77,8 @@ function QueueItem({ app, onChange, onRemove, onKick }: {
   }
 
   const missingAnswered = app.missing.every((q) => answers[q]?.trim());
-  const statusColor = app.status === "failed" ? "bg-red-100 text-red-800" : app.status === "needs_input" || app.status === "manual"
+  const unconfirmed = app.status === "unconfirmed";
+  const statusColor = app.status === "failed" ? "bg-red-100 text-red-800" : app.status === "needs_input" || app.status === "manual" || unconfirmed
     ? "bg-amber-100 text-amber-800" : app.status === "tested" ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-700";
   const last = app.screenshots[app.screenshots.length - 1];
 
@@ -95,15 +96,17 @@ function QueueItem({ app, onChange, onRemove, onKick }: {
           </div>
         </div>
         <div className="flex shrink-0 flex-col gap-2">
-          <button className="btn-primary" disabled={busy || busyStatus || !missingAnswered} onClick={approve}>
-            {busyStatus ? "מגיש..." : app.status === "pending" ? "אישור והגשה" : "אישור ושליחה שוב"}
-          </button>
+          {!unconfirmed && (
+            <button className="btn-primary" disabled={busy || busyStatus || !missingAnswered} onClick={() => approve()}>
+              {busyStatus ? "מגיש..." : app.status === "pending" ? "אישור והגשה" : "אישור ושליחה שוב"}
+            </button>
+          )}
           <button className="btn-ghost" onClick={toggleDocs}>{showDocs ? "הסתרת מסמכים" : "צפייה ועריכה"}</button>
           <button className="btn-ghost text-red-600" disabled={busyStatus} onClick={decline}>דחייה</button>
         </div>
       </div>
 
-      {app.error && <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{app.error}</div>}
+      {app.error && !unconfirmed && <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{app.error}</div>}
 
       {app.missing.length > 0 && (
         <div className="space-y-2 rounded-lg bg-amber-50 p-3">
@@ -131,6 +134,18 @@ function QueueItem({ app, onChange, onRemove, onKick }: {
         </div>
       )}
 
+      {unconfirmed && (
+        <div className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm">
+          <div className="font-medium text-amber-900">
+            המערכת לחצה על &quot;שליחה&quot; אבל לא זיהתה אישור. ייתכן שהבקשה כבר נשלחה. בדקו את צילום המסך או את המייל שלכם לפני שממשיכים.
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button className="btn-primary" disabled={busy} onClick={markSent}>נשלח, להעביר למעקב</button>
+            <button className="btn-ghost" disabled={busy} onClick={() => approve(true)}>לא נשלח, לשלוח שוב</button>
+          </div>
+        </div>
+      )}
+
       {(app.status === "manual" || app.status === "tested") && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <a className="btn-ghost" href={app.job_url} target="_blank" rel="noreferrer">פתיחת עמוד המשרה</a>
@@ -141,11 +156,11 @@ function QueueItem({ app, onChange, onRemove, onKick }: {
       {app.filled.length > 0 && (
         <details className="text-sm">
           <summary className="cursor-pointer text-slate-600">מה מולא בטופס ({app.filled.length} שדות)</summary>
-          <table className="mt-2 w-full text-xs">
+          <div className="mt-2 overflow-x-auto"><table className="mt-2 w-full text-xs">
             <tbody>{app.filled.map((f, i) => (
               <tr key={i} className="border-t border-slate-100"><td className="py-1 font-medium">{f.label}</td><td>{f.value}</td><td className="text-slate-400">{f.source}</td></tr>
             ))}</tbody>
-          </table>
+          </table></div>
         </details>
       )}
       {last && (

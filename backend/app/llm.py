@@ -63,7 +63,8 @@ class ClaudeLLM:
         import anthropic
 
         self._anthropic = anthropic
-        self._client = anthropic.Anthropic(api_key=api_key, max_retries=2, timeout=120.0)
+        self._client = anthropic.Anthropic(api_key=api_key, max_retries=2,
+                                           timeout=float(get_settings().llm_timeout_seconds))
         self.writing_model = writing_model
         self.scoring_model = scoring_model
         self._db = db
@@ -101,6 +102,16 @@ class ClaudeLLM:
             record_usage(self._db, purpose, model, usage.input_tokens, usage.output_tokens)
 
 
+def _httpx_timeout():
+    import httpx
+    return httpx.TimeoutException
+
+
+def _httpx_error():
+    import httpx
+    return httpx.HTTPError
+
+
 class GeminiLLM:
     """Google Gemini via the google-genai SDK, with a Pydantic response schema."""
 
@@ -108,7 +119,11 @@ class GeminiLLM:
         from google import genai
 
         self._genai = genai
-        self._client = genai.Client(api_key=api_key)
+        from google.genai import types
+
+        # Without a timeout a stuck request would hold the scan lock forever and every later scan would skip.
+        timeout_ms = int(get_settings().llm_timeout_seconds * 1000)
+        self._client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=timeout_ms))
         self.writing_model = writing_model
         self.scoring_model = scoring_model
         self._db = db
@@ -137,7 +152,9 @@ class GeminiLLM:
             raise LLMError(f"שגיאת Gemini API ({e.code})") from e
         except errors.APIError as e:
             raise LLMError(f"שגיאת Gemini API ({e.code})") from e
-        except OSError as e:
+        except _httpx_timeout() as e:
+            raise LLMError("Gemini API לא הגיב בזמן. ננסה שוב מאוחר יותר") from e
+        except (OSError, _httpx_error()) as e:
             raise LLMError("אין חיבור ל-Gemini API") from e
 
         usage = response.usage_metadata
@@ -170,7 +187,9 @@ class GeminiLLM:
             raise LLMError(f"שגיאת Gemini API ({e.code})") from e
         except errors.APIError as e:
             raise LLMError(f"שגיאת Gemini API ({e.code})") from e
-        except OSError as e:
+        except _httpx_timeout() as e:
+            raise LLMError("Gemini API לא הגיב בזמן. ננסה שוב מאוחר יותר") from e
+        except (OSError, _httpx_error()) as e:
             raise LLMError("אין חיבור ל-Gemini API") from e
         usage = response.usage_metadata
         if usage is not None:

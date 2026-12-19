@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
 from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -7,7 +7,7 @@ from app.db import Base
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class Profile(Base):
@@ -165,7 +165,8 @@ class Application(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     job_id: Mapped[int] = mapped_column(ForeignKey("job.id", ondelete="CASCADE"), unique=True)
-    # pending -> approved -> submitting -> sent | needs_input | manual | failed
+    # pending -> approved -> submitting -> sent | unconfirmed | needs_input | manual | failed
+    # unconfirmed: "submit" was clicked but no confirmation was seen; it is never re-sent without an explicit ok
     # pipeline after sent: viewed | interview | rejected | offer ; user can also decline (declined) or withdraw
     status: Mapped[str] = mapped_column(String(16), default="pending")
     resume_doc_id: Mapped[int | None] = mapped_column(ForeignKey("document.id", ondelete="SET NULL"), nullable=True)
@@ -180,6 +181,8 @@ class Application(Base):
     history: Mapped[list] = mapped_column(JSON, default=list)  # [{at, status, note}]
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # set right before the click on "submit" in live mode: after a crash it means "may have been sent"
+    submit_clicked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -222,4 +225,5 @@ class SentHistory(Base):
     company: Mapped[str] = mapped_column(String(255), default="")
     title: Mapped[str] = mapped_column(String(255), default="")
     status: Mapped[str] = mapped_column(String(16), default="sent")
+    mode: Mapped[str] = mapped_column(String(16), default="")  # live | manual ("" = recorded before this column)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

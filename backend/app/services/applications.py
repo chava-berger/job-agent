@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
-from datetime import datetime, time, timezone
+from datetime import datetime, time, UTC
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -26,15 +26,20 @@ from app.schemas import ProfileData
 from app.services import export
 from app.services.applying import browser
 from app.services.applying import open_questions
+from app.services.applying.browser import friendly
 from app.services.applying.fields import FillContext, question_key
 from app.services.documents import create_cover_letter, create_resume, job_keywords
 from app.services.scan import load_preferences
 from app.services.search import in_israel
+from app.services.textutil import normalize
 
 log = logging.getLogger(__name__)
 _submit_lock = threading.Lock()
 _auto_lock = threading.Lock()  # a scan's auto-apply and the 15-minute job must not enqueue the same job twice
 SENT_STATUSES = ("sent", "viewed", "interview", "rejected", "offer", "withdrawn")
+# may have been sent: kept out of every automatic retry, and remembered across a full reset like a real send
+MAYBE_SENT = (*SENT_STATUSES, "unconfirmed")
+UNCONFIRMED_NOTE = "לחצנו על שליחה אבל לא זוהה אישור. ייתכן שהטופס נשלח."
 AUTO_NOTE = "אושר אוטומטית"
 
 
@@ -43,7 +48,7 @@ class ApplicationError(RuntimeError):
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def log_event(app: Application, status: str, note: str = "") -> None:
@@ -93,15 +98,21 @@ def enqueue(db: Session, job: Job, llm: LLM | None, mark_interested: bool = True
 
 def _today_start() -> datetime:
     tz = ZoneInfo(get_settings().timezone)
-    return datetime.combine(datetime.now(tz).date(), time.min, tzinfo=tz).astimezone(timezone.utc)
+    return datetime.combine(datetime.now(tz).date(), time.min, tzinfo=tz).astimezone(UTC)
 
 
 def sent_today(db: Session) -> int:
+    """Applications the app itself sent today (live mode, including "may have been sent").
+
+    One rule for the current table and for the history kept across a full reset: applications the user
+    marked as submitted by hand don't use up the app's daily limit.
+    """
     live = db.scalar(select(func.count()).select_from(Application)
                      .where(Application.submitted_at >= _today_start(), Application.mode == "live")) or 0
     history = db.scalar(select(func.count()).select_from(SentHistory)
-                        .where(SentHistory.submitted_at >= _today_start())) or 0
-    return live + history  # sent before a full reset still count toward today's limit
+                        .where(SentHistory.submitted_at >= _today_start(),
+                               func.coalesce(SentHistory.mode, "") != "manual")) or 0
+    return live + history
 
 
 def sent_before(db: Session, job: Job) -> bool:
@@ -113,6 +124,32 @@ def sent_before(db: Session, job: Job) -> bool:
         return False
     from sqlalchemy import or_
     return db.scalar(select(func.count()).select_from(SentHistory).where(or_(*conds))) > 0
+
+
+def role_key(company: str, title: str) -> str:
+    """Company + title without the location: one role posted in several cities is still one role."""
+    return f"{normalize(company or '')}|{normalize(title or '')}"
+
+
+def same_role_applied(db: Session, job: Job) -> bool:
+    """True if another job for the same company + title was already handled, or was sent before the last reset.
+
+    For a job with no application yet, any other application counts (declined too: the user already decided
+    about this role). For a job that has its own application (an approved or tested one about to be sent),
+    only another one that is sent, may have been sent, or is about to be sent counts, so that of two
+    duplicates exactly one goes out.
+    """
+    key = role_key(job.company, job.title)
+    q = (select(Job.id, Job.company, Job.title).join(Application, Application.job_id == Job.id)
+         .where(Job.id != job.id))
+    has_own = db.scalar(select(func.count()).select_from(Application).where(Application.job_id == job.id))
+    if has_own:
+        q = q.where(Application.status.in_((*MAYBE_SENT, "approved", "submitting")))
+    rows = db.execute(q).all()
+    if any(role_key(c, t) == key for _, c, t in rows):
+        return True
+    hist = db.execute(select(SentHistory.company, SentHistory.title)).all()
+    return any(role_key(c, t) == key for c, t in hist)
 
 
 def approved_today(db: Session) -> int:
@@ -133,26 +170,36 @@ def remember_answers(db: Session, answers: dict[str, str]) -> None:
             row.answer = a.strip()
 
 
-def approve(db: Session, app: Application, answers: dict[str, str], remember: bool) -> Application:
-    if app.status not in ("pending", "needs_input", "tested", "failed", "manual"):
+def approve(db: Session, app: Application, answers: dict[str, str], remember: bool,
+            confirm_resend: bool = False) -> Application:
+    if app.status == "unconfirmed" and not confirm_resend:
+        raise ApplicationError("ייתכן שהבקשה כבר נשלחה (לחצנו על שליחה ולא זוהה אישור). בדקו את צילום המסך. "
+                               "אם בטוח שלא נשלחה, בחרו 'לא נשלח, לשלוח שוב'.")
+    if app.status not in ("pending", "needs_input", "tested", "failed", "manual", "unconfirmed"):
         raise ApplicationError("אפשר לאשר רק בקשה שממתינה לאישור")
     clean = {q: a for q, a in answers.items() if a and a.strip()}
     app.answers = {**(app.answers or {}), **clean}
     if remember:
         remember_answers(db, clean)
+    resend = app.status == "unconfirmed"
+    if resend:  # the user checked: it was not sent, so it doesn't count toward today's limit either
+        app.submitted_at = None
+        app.submit_clicked_at = None
+        db.flush()
     prefs = load_preferences(db)
     if get_settings().submit_mode == "live" and sent_today(db) >= prefs.daily_application_limit:
+        db.rollback()
         raise ApplicationError(f"הגעתם למגבלת ההגשות היומית ({prefs.daily_application_limit}).")
     app.approved_at = _now()
     app.missing = []
     app.error = ""
-    log_event(app, "approved", "אושר להגשה")
+    log_event(app, "approved", "אושר לשליחה חוזרת (המשתמש אישר שלא נשלח)" if resend else "אושר להגשה")
     db.commit()
     return app
 
 
 def decline(db: Session, app: Application) -> Application:
-    if app.status in ("sent", "viewed", "interview", "rejected", "offer"):
+    if app.status in ("sent", "viewed", "interview", "rejected", "offer", "submitting"):
         raise ApplicationError("הבקשה כבר נשלחה")
     log_event(app, "declined", "נדחה בתור האישור")
     app.job.status = "not_relevant"
@@ -183,7 +230,7 @@ def auto_eligible(job: Job, prefs) -> bool:
         return False
     if prefs.israel_only and not in_israel(job.location):
         return False
-    if (db := object_session(job)) is not None and sent_before(db, job):
+    if (db := object_session(job)) is not None and (sent_before(db, job) or same_role_applied(db, job)):
         return False
     return prefs.auto_apply_min_score is None or (job.score or 0) >= prefs.auto_apply_min_score
 
@@ -213,7 +260,11 @@ def _auto_apply(db: Session, llm: LLM | None) -> dict:
         tested = [a for a in db.scalars(select(Application).where(Application.status == "tested")).all()
                   if auto_eligible(a.job, prefs)]
         tested.sort(key=lambda a: (-(a.job.score or 0), a.id))
-    for app in tested[:capacity]:
+    for app in tested:
+        if stats["approved"] >= capacity:
+            break
+        if same_role_applied(db, app.job):  # its twin in another city was just approved
+            continue
         app.approved_at = _now()
         app.error = ""
         log_event(app, "approved", f"{AUTO_NOTE} להגשה אמיתית (נבדק קודם במצב בדיקה)")
@@ -226,6 +277,13 @@ def _auto_apply(db: Session, llm: LLM | None) -> dict:
                           Job.id.not_in(queued))
     jobs = [j for j in db.scalars(q).all() if auto_eligible(j, prefs)]
     jobs.sort(key=lambda j: (-(j.score or 0), j.id))
+    roles: set[str] = set()
+    unique = []
+    for j in jobs:  # the same role in several cities: only the best-scored one
+        if (k := role_key(j.company, j.title)) not in roles:
+            roles.add(k)
+            unique.append(j)
+    jobs = unique
     new_approved = 0
     for job in jobs[:max(0, capacity)]:
         try:
@@ -331,7 +389,13 @@ def submit(db: Session, app: Application) -> Application:
     s = get_settings()
     live = s.submit_mode == "live"
     log_event(app, "submitting", "מילוי הטופס" + ("" if live else " (בדיקה בלבד, בלי שליחה)"))
+    app.submit_clicked_at = None
     db.commit()
+
+    def before_submit() -> None:  # persisted before the click, so a crash right after it is never re-sent
+        app.submit_clicked_at = _now()
+        db.commit()
+
     job = app.job
     try:
         p = db.get(Profile, 1)
@@ -346,7 +410,8 @@ def submit(db: Session, app: Application) -> Application:
             raise ApplicationError("למשרה אין קישור להגשה")
         result = browser.run_form(job.url, job.source, ctx, screenshots_dir(), f"app{app.id}-{int(_now().timestamp())}",
                                   live=live, headless=s.playwright_headless,
-                                  executable_path=s.playwright_executable_path, timeout_s=s.submit_timeout_seconds)
+                                  executable_path=s.playwright_executable_path, timeout_s=s.submit_timeout_seconds,
+                                  before_submit=before_submit if live else None)
     except ApplicationError as e:
         app.error = str(e)
         log_event(app, "failed", str(e))
@@ -354,8 +419,11 @@ def submit(db: Session, app: Application) -> Application:
         return app
     except Exception as e:  # browser not installed, etc. Never leave an application stuck in "submitting".
         log.exception("submission crashed")
-        app.error = f"שגיאה: {e.__class__.__name__}: {str(e).splitlines()[0][:200] if str(e) else ''}"
-        log_event(app, "failed", app.error)
+        app.error = friendly_error(e)
+        if app.submit_clicked_at is not None:
+            _mark_unconfirmed(app, app.error)
+        else:
+            log_event(app, "failed", app.error)
         db.commit()
         return app
 
@@ -364,9 +432,13 @@ def submit(db: Session, app: Application) -> Application:
     app.screenshots = [*(app.screenshots or []), *result.screenshots]
     app.missing = result.missing
     app.error = result.error
+    if result.status == "failed" and app.submit_clicked_at is not None:
+        result.status = "unconfirmed"
     if result.status == "sent":
         app.submitted_at = _now()
         log_event(app, "sent", "נשלח")
+    elif result.status == "unconfirmed":
+        _mark_unconfirmed(app, result.error)
     elif result.status == "dry_run_ok":
         log_event(app, "tested", "הטופס מולא בהצלחה במצב בדיקה ולא נשלח")
     elif result.status == "needs_input":
@@ -377,6 +449,18 @@ def submit(db: Session, app: Application) -> Application:
         log_event(app, "failed", result.error)
     db.commit()
     return app
+
+
+def friendly_error(e: Exception) -> str:
+    return friendly(f"{e.__class__.__name__}: {e}")
+
+
+def _mark_unconfirmed(app: Application, error: str) -> None:
+    """Counted like a send (daily limit, never auto-retried) until the user says otherwise."""
+    app.submitted_at = app.submit_clicked_at or _now()
+    app.mode = "live"
+    app.error = error or UNCONFIRMED_NOTE
+    log_event(app, "unconfirmed", UNCONFIRMED_NOTE)
 
 
 def _open_answerer(db: Session, app: Application, profile: ProfileData):
@@ -403,12 +487,15 @@ def _open_answerer(db: Session, app: Application, profile: ProfileData):
 
 
 def set_status(db: Session, app: Application, status: str, note: str) -> Application:
-    allowed_from = {"sent", "viewed", "interview", "rejected", "offer", "withdrawn", "manual", "failed", "tested"}
+    allowed_from = {"sent", "viewed", "interview", "rejected", "offer", "withdrawn", "manual", "failed", "tested",
+                    "unconfirmed"}
     if app.status not in allowed_from:
         raise ApplicationError("אפשר לעדכן סטטוס רק אחרי שליחה (או לסמן שהוגש ידנית)")
     if status == "sent" and app.submitted_at is None:
         app.submitted_at = _now()
         app.mode = app.mode or "manual"
+    if status == "sent":
+        app.error = ""
     log_event(app, status, note)
     db.commit()
     return app
@@ -423,9 +510,9 @@ def reset_board(db: Session) -> dict:
     apps = db.scalars(select(Application)).all()
     kept_sent = 0
     for a in apps:
-        if a.status in SENT_STATUSES and a.job is not None:
+        if a.status in MAYBE_SENT and a.job is not None:
             db.add(SentHistory(dedupe_key=a.job.dedupe_key or "", url=a.job.url or "", company=a.job.company,
-                               title=a.job.title, status=a.status, submitted_at=a.submitted_at))
+                               title=a.job.title, status=a.status, mode=a.mode or "", submitted_at=a.submitted_at))
             kept_sent += 1
     for a in apps:
         db.delete(a)

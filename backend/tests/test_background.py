@@ -24,3 +24,21 @@ def test_scan_and_submit_do_not_use_starlette_background_tasks():
     from app.routers import applications, search
     for mod in (search, applications):
         assert "BackgroundTasks" not in inspect.getsource(mod)
+
+
+def test_scheduler_runs_in_one_process_only(tmp_path):
+    import subprocess
+    import sys
+
+    from app import scheduler
+    lock = tmp_path / "scheduler.lock"
+    code = ("import fcntl,sys,time; f=open(sys.argv[1],'a+'); fcntl.flock(f.fileno(), fcntl.LOCK_EX|fcntl.LOCK_NB);"
+            "print('locked', flush=True); time.sleep(30)")
+    other = subprocess.Popen([sys.executable, "-c", code, str(lock)], stdout=subprocess.PIPE, text=True)
+    try:
+        assert other.stdout.readline().strip() == "locked"
+        assert scheduler._single_instance(lock) is False  # another process holds it
+    finally:
+        other.kill()
+        other.wait()
+    assert scheduler._single_instance(lock) is True

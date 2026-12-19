@@ -5,7 +5,7 @@ import { APP_STATUS_LABEL, appsApi, type Application, type TrackStatus } from "@
 import QueueBanner from "@/app/components/QueueBanner";
 
 const COLUMNS: { key: string; label: string; statuses: string[] }[] = [
-  { key: "ready", label: "מוכן", statuses: ["pending", "approved", "submitting", "needs_input", "tested", "manual", "failed"] },
+  { key: "ready", label: "מוכן", statuses: ["pending", "approved", "submitting", "unconfirmed", "needs_input", "tested", "manual", "failed"] },
   { key: "sent", label: "נשלח", statuses: ["sent"] },
   { key: "viewed", label: "נצפה", statuses: ["viewed"] },
   { key: "interview", label: "ראיון", statuses: ["interview"] },

@@ -249,7 +249,7 @@ class NotificationOut(BaseModel):
 
 # ------------------------------------------------------------------ phase 3: applications
 
-AppStatus = Literal["pending", "approved", "submitting", "needs_input", "tested", "manual", "failed", "sent", "viewed",
+AppStatus = Literal["pending", "approved", "submitting", "unconfirmed", "needs_input", "tested", "manual", "failed", "sent", "viewed",
                     "interview", "rejected", "offer", "declined", "withdrawn"]
 PIPELINE_STATUSES = ("sent", "viewed", "interview", "rejected", "offer", "withdrawn")
 
@@ -287,6 +287,8 @@ class ApplicationCreate(BaseModel):
 class ApproveRequest(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict, description="Answers to missing questions")
     remember: bool = True  # save answers to the answer bank for next time
+    # required to send again an application whose earlier "submit" click was not confirmed (it may have gone out)
+    confirm_resend: bool = False
 
 
 class StatusUpdate(BaseModel):
