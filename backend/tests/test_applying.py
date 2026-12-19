@@ -11,6 +11,7 @@ import pytest
 from app.schemas import ContactInfo, Experience, ProfileData
 from app.services.applying import browser
 from app.services.applying.fields import FillContext, FormField, plan, question_key
+from datetime import UTC
 
 PROFILE = ProfileData(contact=ContactInfo(full_name="ישראל ישראלי", email="israel@example.com", phone="050-1234567",
                                           links=["https://www.linkedin.com/in/israel", "https://github.com/israel"]),
@@ -501,7 +502,7 @@ def test_failed_after_click_becomes_unconfirmed(profile_client, monkeypatch, tmp
 
 def test_restart_after_click_does_not_resend(profile_client, monkeypatch):
     client = profile_client
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app import db as db_module
     from app.background import recover_interrupted
@@ -511,7 +512,7 @@ def test_restart_after_click_does_not_resend(profile_client, monkeypatch):
     ids = [client.post("/api/applications", json={"job_id": job_id}).json()["id"]]
     with db_module.SessionLocal() as db:
         a = db.get(Application, ids[0])
-        a.status, a.submit_clicked_at = "submitting", datetime.now(timezone.utc)
+        a.status, a.submit_clicked_at = "submitting", datetime.now(UTC)
         db.commit()
     recover_interrupted()
     assert client.get(f"/api/applications/{ids[0]}").json()["status"] == "unconfirmed"
@@ -548,12 +549,12 @@ def test_reset_refuses_while_auto_apply_runs(profile_client):
 
 
 def test_daily_limit_ignores_manual_sends_also_after_reset(profile_client, monkeypatch):
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.db import SessionLocal
     from app.models import SentHistory
     from app.services import applications as svc
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with SessionLocal() as db:
         db.add_all([SentHistory(dedupe_key="a", mode="manual", submitted_at=now),
                     SentHistory(dedupe_key="b", mode="live", submitted_at=now),

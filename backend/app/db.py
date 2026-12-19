@@ -41,15 +41,24 @@ def init_db() -> None:
     _add_missing_columns()
 
 
-def _add_missing_columns() -> None:
-    """Tiny forward-only migration: add columns that newer code defines but an older database lacks.
+SCHEMA_VERSION = 2  # bump when a change needs more than "add the new columns" (then add a step below)
 
-    Enough for this single-user app; switch to Alembic when the schema needs renames or data moves.
+
+def _add_missing_columns() -> None:
+    """Forward-only migration: add columns that newer code defines but an older database lacks.
+
+    Identifiers are quoted by the dialect, and every column added is logged. The schema version is kept in
+    `schema_meta` so a future step that renames or moves data can run exactly once. If the schema ever needs
+    renames or type changes regularly, switch to Alembic and start from this version.
     """
+    import logging
+
     from sqlalchemy import inspect, text
     from sqlalchemy.schema import CreateColumn
 
+    log = logging.getLogger(__name__)
     insp = inspect(engine)
+    q = engine.dialect.identifier_preparer.quote
     with engine.begin() as conn:
         for table in Base.metadata.sorted_tables:
             if not insp.has_table(table.name):
@@ -60,11 +69,21 @@ def _add_missing_columns() -> None:
                     continue
                 ddl = str(CreateColumn(col.copy()).compile(dialect=engine.dialect))
                 ddl = ddl.replace(" NOT NULL", "")  # older rows have no value yet
-                conn.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {ddl}"))
+                log.info("schema: adding column %s.%s", table.name, col.name)
+                conn.execute(text(f"ALTER TABLE {q(table.name)} ADD COLUMN {ddl}"))  # noqa: S608 - names come from our models
                 default = col.default.arg if col.default is not None and col.default.is_scalar else None
                 if default is not None:
-                    conn.execute(text(f"UPDATE {table.name} SET {col.name} = :v WHERE {col.name} IS NULL"),
+                    conn.execute(text(f"UPDATE {q(table.name)} SET {q(col.name)} = :v WHERE {q(col.name)} IS NULL"),  # noqa: S608
                                  {"v": default})
+        conn.execute(text("CREATE TABLE IF NOT EXISTS schema_meta (id INTEGER PRIMARY KEY, version INTEGER NOT NULL)"))
+        current = conn.execute(text("SELECT version FROM schema_meta WHERE id = 1")).scalar()
+        if current is None:
+            conn.execute(text("INSERT INTO schema_meta (id, version) VALUES (1, :v)"), {"v": SCHEMA_VERSION})
+        elif current > SCHEMA_VERSION:
+            log.warning("database schema v%s is newer than this code (v%s). Update the code.", current, SCHEMA_VERSION)
+        elif current < SCHEMA_VERSION:
+            # future data migrations go here, one `if current < N:` block per version
+            conn.execute(text("UPDATE schema_meta SET version = :v WHERE id = 1"), {"v": SCHEMA_VERSION})
 
 
 def get_db() -> Iterator[Session]:

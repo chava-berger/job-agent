@@ -13,8 +13,9 @@ from __future__ import annotations
 import html
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Callable, Protocol
+from datetime import datetime, UTC
+from typing import Any, Protocol
+from collections.abc import Callable
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -129,9 +130,9 @@ def parse_dt(value: Any) -> datetime | None:
         return None
     try:
         if isinstance(value, (int, float)):  # lever: epoch milliseconds
-            return datetime.fromtimestamp(value / 1000, tz=timezone.utc)
+            return datetime.fromtimestamp(value / 1000, tz=UTC)
         dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
     except (ValueError, OSError):
         return None
 
@@ -187,7 +188,7 @@ def check_identifier(identifier: str, token: str = "") -> None:
         raise ConnectorError("טוקן לא תקין. טוקן מכיל רק אותיות באנגלית, ספרות, נקודה, מקף וקו תחתון.")
 
 
-def _parse_all(items: list, parse: Callable[[dict, str], "RawJob"], company: str) -> list["RawJob"]:
+def _parse_all(items: list, parse: Callable[[dict, str], RawJob], company: str) -> list[RawJob]:
     """Parse each posting on its own so one odd posting does not fail the whole source."""
     out, bad = [], 0
     for j in items:

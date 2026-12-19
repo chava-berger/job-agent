@@ -23,9 +23,9 @@ def translate_profile(profile: ProfileData, target: str, llm: LLM) -> tuple[Prof
     if len(result.experience) != len(profile.experience):
         warnings.append("מספר התפקידים בתרגום שונה מהמקור. התרגום נדחה.")
         return profile, warnings
-    for src, dst in zip(profile.experience, result.experience):
+    for src, dst in zip(profile.experience, result.experience, strict=True):
         dst.start, dst.end = src.start, src.end
     if len(result.education) == len(profile.education):
-        for src, dst in zip(profile.education, result.education):
+        for src, dst in zip(profile.education, result.education, strict=True):
             dst.start, dst.end = src.start, src.end
     return result, warnings

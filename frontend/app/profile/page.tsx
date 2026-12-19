@@ -148,7 +148,11 @@ function splitList(v: string) {
 /** Free-text field for comma-separated lists: parsed when the user leaves the field. */
 function ListField({ label, value, onCommit, dir, multiline }: { label: string; value: string; onCommit: (v: string) => void; dir?: "ltr" | "rtl"; multiline?: boolean }) {
   const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
+  const [prev, setPrev] = useState(value);
+  if (prev !== value) {  // the value changed from outside: show it
+    setPrev(value);
+    setText(value);
+  }
   const props = { className: `input ${multiline ? "min-h-20" : ""}`, dir, value: text,
     onChange: (e: { target: { value: string } }) => setText(e.target.value), onBlur: () => onCommit(text) };
   return (

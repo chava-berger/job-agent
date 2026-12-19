@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Callable
+from collections.abc import Callable
 
 from app.schemas import ProfileData
 from app.services.applying.open_questions import is_open_question

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -68,7 +68,7 @@ def dedupe_key(company: str, title: str, location: str) -> str:
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def run_scan(db: Session, llm: LLM | None, trigger: str = "manual", get: Fetch | None = None,

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 const NAV = [
   { href: "/", label: "ראשי" },
@@ -19,7 +19,11 @@ const NAV = [
 export default function NavBar() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
-  useEffect(() => setOpen(false), [pathname]);
+  const [prevPath, setPrevPath] = useState(pathname);
+  if (prevPath !== pathname) {  // close the phone menu after navigating
+    setPrevPath(pathname);
+    setOpen(false);
+  }
 
   const link = (n: (typeof NAV)[number], extra: string) => {
     const active = n.href === "/" ? pathname === "/" : pathname.startsWith(n.href);

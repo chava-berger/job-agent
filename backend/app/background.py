@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import datetime, timezone
-from typing import Callable
+from datetime import datetime, UTC
+from collections.abc import Callable
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ def recover_interrupted() -> None:
     from app.models import Application, ScanRun
     from app.services.applications import log_event
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with SessionLocal() as db:
         for run in db.scalars(select(ScanRun).where(ScanRun.finished_at.is_(None))).all():
             run.finished_at = now

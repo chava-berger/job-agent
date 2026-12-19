@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
-from datetime import datetime, time, timezone
+from datetime import datetime, time, UTC
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -48,7 +48,7 @@ class ApplicationError(RuntimeError):
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def log_event(app: Application, status: str, note: str = "") -> None:
@@ -98,7 +98,7 @@ def enqueue(db: Session, job: Job, llm: LLM | None, mark_interested: bool = True
 
 def _today_start() -> datetime:
     tz = ZoneInfo(get_settings().timezone)
-    return datetime.combine(datetime.now(tz).date(), time.min, tzinfo=tz).astimezone(timezone.utc)
+    return datetime.combine(datetime.now(tz).date(), time.min, tzinfo=tz).astimezone(UTC)
 
 
 def sent_today(db: Session) -> int:
