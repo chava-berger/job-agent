@@ -106,7 +106,7 @@ function QueueItem({ app, onChange, onRemove, onKick }: {
         </div>
       </div>
 
-      {app.error && <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{app.error}</div>}
+      {app.error && !unconfirmed && <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{app.error}</div>}
 
       {app.missing.length > 0 && (
         <div className="space-y-2 rounded-lg bg-amber-50 p-3">

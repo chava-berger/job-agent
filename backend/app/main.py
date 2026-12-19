@@ -1,3 +1,4 @@
+import hmac
 import logging
 from contextlib import asynccontextmanager
 
@@ -30,6 +31,21 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Job Agent API", version="0.3.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_origin_list, allow_credentials=True,
                    allow_methods=["*"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def require_api_token(request: Request, call_next):
+    """With API_TOKEN set, refuse /api requests without it (the health check stays open for monitoring)."""
+    token = get_settings().api_token
+    path = request.url.path
+    if token and path.startswith("/api/") and path != "/api/health" and request.method != "OPTIONS":
+        given = request.headers.get("x-api-token") or ""
+        auth = request.headers.get("authorization") or ""
+        if auth.lower().startswith("bearer "):
+            given = given or auth[7:]
+        if not hmac.compare_digest(given.encode(), token.encode()):
+            return JSONResponse(status_code=401, content={"detail": "נדרש טוקן גישה (API_TOKEN)."})
+    return await call_next(request)
 
 
 @app.exception_handler(LLMError)

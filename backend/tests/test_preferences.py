@@ -25,3 +25,15 @@ def test_invalid_values_get_a_readable_error(client):
     assert isinstance(detail, str)
     assert "מגבלת הגשות ליום" in detail and "אופן עבודה" in detail
     assert r.json()["errors"]  # raw pydantic errors stay available
+
+
+def test_api_token_required_when_configured(client, monkeypatch):
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "api_token", "s3cret")
+    assert client.get("/api/preferences").status_code == 401
+    assert client.get("/api/preferences", headers={"X-API-Token": "wrong"}).status_code == 401
+    assert client.get("/api/preferences", headers={"X-API-Token": "s3cret"}).status_code == 200
+    assert client.get("/api/preferences", headers={"Authorization": "Bearer s3cret"}).status_code == 200
+    assert client.get("/api/health").status_code == 200
+    monkeypatch.setattr(get_settings(), "api_token", "")
+    assert client.get("/api/preferences").status_code == 200

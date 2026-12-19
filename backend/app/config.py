@@ -68,6 +68,10 @@ class Settings(BaseSettings):
     submit_timeout_seconds: int = 60
     data_dir: str = str(BASE_DIR / "data")
 
+    # Optional: when set, every /api request must carry this value in the X-API-Token header (the Next.js app
+    # adds it when the frontend has the same API_TOKEN). Leave empty when the server only listens on localhost.
+    api_token: str = ""
+
     cors_origins: str = "http://localhost:3000"
     max_upload_mb: int = 10
 
